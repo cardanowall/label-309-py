@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 > change in backward-incompatible ways until a 1.0 release. Pre-1.0 versions do
 > not carry the stability guarantees of [Semantic Versioning](https://semver.org/).
 
+## [0.12.1] - 2026-09-10
+
+### Security
+
+- Raise the `cryptography` floor to `>=50.0.1,<51`. Releases from 44.0.0 up to 50.0.0 expose a Bleichenbacher oracle through distinguishable errors and timing when decrypting PKCS#7 `EnvelopedData` (GHSA-g6cj-pr64-35w5). `cardanowall-sdk` never calls that API, but a resolver was free to install an affected release alongside it, so the floor closes the exposure at the dependency edge. No public API, wire-format, or conformance-vector change.
+
 ## [0.12.0] - 2026-07-28
 
 ### Breaking
