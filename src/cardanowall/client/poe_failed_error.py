@@ -1,6 +1,7 @@
-"""Raised by :meth:`PoeNamespace.wait` when the awaited PoE record reaches the
-terminal ``failed`` status (including the raw engine ``permanent_failure``,
-which normalises to ``failed``).
+"""Raised when a PoE record is in the terminal ``failed`` status (including
+the raw engine ``permanent_failure``, which normalises to ``failed``): by
+:meth:`PoeNamespace.wait` when the awaited record reaches it, and by a publish
+whose answer already reports it.
 
 The error carries the final normalised :class:`~cardanowall.client.types.PoeStatusSnapshot`
 so callers can inspect the record id, tx hash, and confirmation data of the

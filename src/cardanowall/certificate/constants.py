@@ -15,7 +15,7 @@ INCLUSION_CERTIFICATE_FORMAT_V1: Final[str] = "label-309-inclusion-certificate-v
 CERTIFICATE_TREE_ALG: Final[str] = "rfc9162-sha256"
 
 # Cardano metadata label that carries Label 309 records.
-METADATA_LABEL_309: Final[int] = 309
+METADATA_LABEL_309: Final = 309
 
 # IANA "COSE Verifiable Data Structures" codepoint for RFC9162_SHA256.
 VDS_RFC9162_SHA256: Final[int] = 1

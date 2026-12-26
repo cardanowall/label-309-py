@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+from .account_in_arrears_error import AccountInArrearsError
 from .batch_empty_error import BatchEmptyError
 from .batch_too_large_error import BatchTooLargeError
 from .forbidden_error import ForbiddenError
@@ -49,14 +50,6 @@ from .validation_failed_error import ValidationFailedError
 
 def _as_str(value: Any) -> str | None:
     return value if isinstance(value, str) else None
-
-
-def _as_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    return None
 
 
 def _as_problem_error_entries(value: Any) -> list[ProblemErrorEntry] | None:
@@ -102,21 +95,23 @@ def _to_problem_details(http_status: int, body: Any, request_id: str | None) -> 
     if code is None and title is None:
         return _synthesise_problem(http_status, request_id)
 
-    status = _as_int(body.get("status")) or http_status
     errors = _as_problem_error_entries(body.get("errors"))
 
     # Preserve every top-level field. Canonical fields fall back when the
     # server omitted them; everything else flows through verbatim as
-    # RFC 7807 §3.2 extension members.
+    # RFC 7807 §3.2 extension members. ``status`` is always that of the
+    # response: a proxy can change it, and whether a request may be repeated
+    # depends on the answer that came, not on what its body says about another
+    # one.
     out: dict[str, Any] = dict(body)
     # RFC 7807 §4.2: "about:blank" is the canonical type for a problem with no
     # dedicated reference document. Gateway-agnostic — we never synthesise a
     # vendor-specific problem URI when the server omits ``type``.
     out["type"] = _as_str(body.get("type")) or "about:blank"
-    out["title"] = title or f"HTTP {status}"
-    out["status"] = status
+    out["title"] = title or f"HTTP {http_status}"
+    out["status"] = http_status
     out["detail"] = _as_str(body.get("detail")) or ""
-    out["code"] = code or f"http-{status}"
+    out["code"] = code or f"http-{http_status}"
     out["trace_id"] = _as_str(body.get("trace_id")) or request_id or ""
     if errors is not None:
         out["errors"] = errors
@@ -128,7 +123,21 @@ _DISPATCH: dict[str, type[Label309HttpError]] = {
     "forbidden": ForbiddenError,
     "csrf-invalid": ForbiddenError,
     "insufficient-scope": InsufficientScopeError,
+    # The three 402 funding/affordability failures are one condition to a
+    # caller: the account cannot fund the operation. ``insufficient-funds`` is
+    # the balance shortfall; ``insufficient-storage-credit`` is the storage
+    # funding source being out of credit; ``no-funding-grant`` is the absence
+    # of any funding source entitling the account beyond the free window. All
+    # three surface as the same funding error so a caller routes the user to
+    # top up without branching on the code.
     "insufficient-funds": InsufficientFundsError,
+    "insufficient-storage-credit": InsufficientFundsError,
+    "no-funding-grant": InsufficientFundsError,
+    # Arrears is NOT one of them: the account owes money and may publish
+    # nothing at all until the debt is cleared, whatever the operation costs.
+    # It gets its own error carrying the negative balance instead of a
+    # per-operation shortfall.
+    "account-in-arrears": AccountInArrearsError,
     "quote-expired": QuoteExpiredError,
     "quote-not-found": QuoteNotFoundError,
     "quote-already-consumed": QuoteAlreadyConsumedError,

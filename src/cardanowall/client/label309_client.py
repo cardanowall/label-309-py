@@ -6,12 +6,10 @@ from typing import Self
 import httpx
 
 from .account import AccountNamespace
-from .account import _ResolvedConfig as _AccountResolvedConfig
 from .invalid_client_config_error import InvalidClientConfigError
 from .poe import PoeNamespace
-from .poe import _ResolvedConfig as _PoeResolvedConfig
 from .records import RecordsNamespace
-from .records import _ResolvedConfig as _RecordsResolvedConfig
+from .transport import ClientTimeouts, ResolvedConfig, direct_http_client
 
 
 def _resolve_base_url(base_url: str | None) -> str:
@@ -49,13 +47,28 @@ class Label309Client:
     FULL versioned base, including the API version segment (e.g.
     ``https://gateway.example.com/api/v1``); every request appends only a
     resource suffix to it. ``api_key`` is an opaque bearer token forwarded as
-    ``Authorization: Bearer <key>`` with no format validation or inference.
-    A third-party gateway may issue keys in any format. With no key the
-    client is anonymous (read-only).
+    ``Authorization: Bearer <key>`` with no parsing or inference: a
+    third-party gateway may issue keys in any format. The one thing it must
+    be is a value a request header can carry, which is visible ASCII only. A
+    key with a space, a line break or any other character raises
+    :class:`InvalidClientConfigError`, in a message that does not contain the
+    key. With no key the client is anonymous (read-only).
 
     PoE submissions debit a USD micro-cents balance. Acquire a price lock
     via ``client.poe.quote(...)`` first; the resulting ``quote_id`` is
     consumed by the publish call. Top up via the gateway's billing surface.
+
+    Every request has a time limit that runs from sending it to the end of
+    its answer; ``timeouts`` (:class:`ClientTimeouts`) sets the two base
+    limits. The client keeps the time itself, so the limits hold with a
+    caller-supplied ``http_client`` too, whatever timeouts that client was
+    built with.
+
+    Without an ``http_client`` of the caller's, a proxy the environment names
+    (``HTTP_PROXY``, ``HTTPS_PROXY``, ``ALL_PROXY``, less the hosts in
+    ``NO_PROXY``) is used for every host but this machine: a request to
+    ``localhost``, to an address in 127.0.0.0/8 or to ``::1`` is always sent
+    directly. An ``http_client`` that is passed in is used as it is.
 
     Async-canonical: every namespace method returns a coroutine. For sync use,
     wrap calls in ``asyncio.run(...)``. Use as an async context manager to
@@ -75,9 +88,13 @@ class Label309Client:
         base_url: str | None = None,
         api_key: str | None = None,
         http_client: httpx.AsyncClient | None = None,
+        timeouts: ClientTimeouts | None = None,
     ) -> None:
         self._owns_client = http_client is None
         self._http_client = http_client if http_client is not None else httpx.AsyncClient()
+        # With the default client comes one without a proxy, for a gateway on
+        # this machine. A client the caller supplies sends everything itself.
+        self._direct_client = direct_http_client() if http_client is None else None
         # `_resolve_base_url` has already trimmed surrounding whitespace; strip
         # AT MOST ONE trailing slash here (matching the sdk-ts/sdk-rs
         # normalisation), then append resource suffixes verbatim. A base that
@@ -85,26 +102,24 @@ class Label309Client:
         # join byte-matches the other SDKs.
         resolved = _resolve_base_url(base_url)
         self._base_url = resolved[:-1] if resolved.endswith("/") else resolved
-        self._api_key = api_key
-        self.poe = PoeNamespace(
-            _PoeResolvedConfig(
-                api_key=self._api_key, base_url=self._base_url, http_client=self._http_client
-            )
+        # One configuration serves every namespace. The key lives only there,
+        # in a field left out of the debug form.
+        config = ResolvedConfig(
+            base_url=self._base_url,
+            api_key=api_key,
+            http_client=self._http_client,
+            timeouts=timeouts if timeouts is not None else ClientTimeouts(),
+            direct_http_client=self._direct_client,
         )
-        self.records = RecordsNamespace(
-            _RecordsResolvedConfig(
-                api_key=self._api_key, base_url=self._base_url, http_client=self._http_client
-            )
-        )
-        self.account = AccountNamespace(
-            _AccountResolvedConfig(
-                api_key=self._api_key, base_url=self._base_url, http_client=self._http_client
-            )
-        )
+        self.poe = PoeNamespace(config)
+        self.records = RecordsNamespace(config)
+        self.account = AccountNamespace(config)
 
     async def aclose(self) -> None:
         if self._owns_client:
             await self._http_client.aclose()
+        if self._direct_client is not None:
+            await self._direct_client.aclose()
 
     async def __aenter__(self) -> Self:
         return self
@@ -118,4 +133,4 @@ class Label309Client:
         await self.aclose()
 
 
-__all__ = ["InvalidClientConfigError", "Label309Client"]
+__all__ = ["ClientTimeouts", "InvalidClientConfigError", "Label309Client"]

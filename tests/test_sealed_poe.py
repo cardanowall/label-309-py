@@ -22,6 +22,7 @@ from cardanowall._crypto.sealed_poe import (
     ecies_sealed_poe_unwrap,
     ecies_sealed_poe_wrap,
 )
+from cardanowall.testing import ecies_sealed_poe_wrap_deterministic
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "sealed-poe"
 
@@ -73,14 +74,14 @@ def _check_wrap_positive(filename: str) -> None:
     plaintext = bytes.fromhex(str(vector["plaintext_hex"]))
     hashes = _hashes_from_fixture(vector["hashes"])
 
-    out = ecies_sealed_poe_wrap(
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=plaintext,
         recipient_public_keys=recipient_publics,
         hashes=hashes,
+        kem="x25519",
         cek=cek,
         nonce=nonce,
         ephemeral_secrets=ephemeral_secrets,
-        skip_shuffle=True,
     )
 
     assert out.envelope.scheme == 1
@@ -255,7 +256,7 @@ def test_wrap_roundtrip_every_recipient() -> None:
     plaintext = b"roundtrip - production path"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=recipient_publics, hashes=hashes
+        plaintext=plaintext, recipient_public_keys=recipient_publics, hashes=hashes, kem="x25519"
     )
     for priv in recipient_privs:
         assert _unwrap_envelope(out, hashes, priv) == plaintext
@@ -269,7 +270,10 @@ def test_wrap_shuffle_recipient_position_property() -> None:
     orderings: set[str] = set()
     for _ in range(200):
         out = ecies_sealed_poe_wrap(
-            plaintext=plaintext, recipient_public_keys=recipient_publics, hashes=hashes
+            plaintext=plaintext,
+            recipient_public_keys=recipient_publics,
+            hashes=hashes,
+            kem="x25519",
         )
         # Recover each recipient's slot index via the trial-decrypt surface.
         positions: list[int] = []
@@ -292,7 +296,9 @@ def test_wrap_csprng_distinctness() -> None:
     hashes = _hashes_for(plaintext)
     tuples: set[tuple[str, str]] = set()
     for _ in range(50):
-        out = ecies_sealed_poe_wrap(plaintext=plaintext, recipient_public_keys=[pub], hashes=hashes)
+        out = ecies_sealed_poe_wrap(
+            plaintext=plaintext, recipient_public_keys=[pub], hashes=hashes, kem="x25519"
+        )
         tuples.add((out.envelope.nonce.hex(), out.envelope.slots_mac.hex()))
     assert len(tuples) == 50
 
@@ -304,7 +310,7 @@ def test_wrap_supports_unbounded_recipient_count() -> None:
     plaintext = b"unbounded-recipient-count"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=recipient_publics, hashes=hashes
+        plaintext=plaintext, recipient_public_keys=recipient_publics, hashes=hashes, kem="x25519"
     )
     assert len(out.envelope.slots) == 64
     for idx in (0, 31, 63):
@@ -319,28 +325,43 @@ def test_wrap_input_validation_codes() -> None:
 
     cases: list[tuple[dict[str, Any], str]] = [
         ({"recipient_public_keys": []}, "ENC_SLOTS_EMPTY"),
-        ({"recipient_public_keys": [pub[:-1]]}, "KEM_EPK_LENGTH_MISMATCH"),
+        ({"recipient_public_keys": [pub[:-1]]}, "INVALID_RECIPIENT_KEY"),
         ({"recipient_public_keys": [pub], "kem": "kyber768"}, "UNSUPPORTED_KEM_ALG"),
-        ({"recipient_public_keys": [pub], "cek": b"\x01" * 31}, "INVALID_CEK_LENGTH"),
-        ({"recipient_public_keys": [pub], "nonce": b"\x01" * 23}, "NONCE_LENGTH_MISMATCH"),
-        (
-            {"recipient_public_keys": [pub], "ephemeral_secrets": [b"\x01" * 31]},
-            "INVALID_EPHEMERAL_SECRET_LENGTH",
-        ),
-        (
-            {"recipient_public_keys": [pub], "ephemeral_secrets": [b"\x01" * 32, b"\x02" * 32]},
-            "EPHEMERAL_SECRETS_COUNT_MISMATCH",
-        ),
-        (
-            {"recipient_public_keys": [pub], "eseeds": [b"\x01" * 64]},
-            "EPHEMERAL_SECRETS_COUNT_MISMATCH",
-        ),
-        ({"recipient_public_keys": [pub], "hashes_override": {}}, "ENC_REQUIRES_CONTENT_HASH"),
+        ({"recipient_public_keys": [pub], "hashes": {}}, "ENC_REQUIRES_CONTENT_HASH"),
     ]
-    for kwargs, expected_code in cases:
-        hashes_arg = kwargs.pop("hashes_override", hashes)
+    for overrides, expected_code in cases:
+        kwargs: dict[str, Any] = {"hashes": hashes, "kem": "x25519", **overrides}
         with pytest.raises(EciesSealedPoeError) as exc:
-            ecies_sealed_poe_wrap(plaintext=plaintext, hashes=hashes_arg, **kwargs)
+            ecies_sealed_poe_wrap(plaintext=plaintext, **kwargs)
+        assert exc.value.code == expected_code
+
+
+def test_fixed_secrets_of_the_wrong_shape_are_refused() -> None:
+    pub = x25519_public_key(_make_priv(0x42))
+    plaintext = b"fixed secrets"
+    good: dict[str, Any] = {
+        "cek": b"\x01" * 32,
+        "nonce": b"\x02" * 24,
+        "ephemeral_secrets": [b"\x03" * 32],
+    }
+    cases: list[tuple[dict[str, Any], str]] = [
+        ({"cek": b"\x01" * 31}, "INVALID_CEK_LENGTH"),
+        ({"nonce": b"\x01" * 23}, "NONCE_LENGTH_MISMATCH"),
+        ({"ephemeral_secrets": [b"\x01" * 31]}, "INVALID_EPHEMERAL_SECRET_LENGTH"),
+        (
+            {"ephemeral_secrets": [b"\x01" * 32, b"\x02" * 32]},
+            "EPHEMERAL_SECRETS_COUNT_MISMATCH",
+        ),
+    ]
+    for overrides, expected_code in cases:
+        with pytest.raises(EciesSealedPoeError) as exc:
+            ecies_sealed_poe_wrap_deterministic(
+                plaintext=plaintext,
+                recipient_public_keys=[pub],
+                hashes=_hashes_for(plaintext),
+                kem="x25519",
+                **{**good, **overrides},
+            )
         assert exc.value.code == expected_code
 
 
@@ -350,13 +371,13 @@ def test_wrap_input_validation_codes() -> None:
 
 
 def test_shadow_slot_before_honest_decrypts_under_honest_cek() -> None:
-    from cardanowall._crypto.sealed_poe import (
-        _compute_slots_hash,
-        _slots_mac_from_hash,
-        _slots_payload_key,
-        _wrap_slot_x25519,
-        item_hashes_hash,
+    from cardanowall._crypto.sealed_poe import item_hashes_hash
+    from cardanowall._crypto.sealed_poe.transcript import (
+        compute_slots_hash,
+        slots_mac_from_hash,
+        slots_payload_key,
     )
+    from cardanowall._crypto.sealed_poe.wrap import wrap_slot_x25519
     from cardanowall._crypto.stream import stream_seal
 
     priv = _make_priv(0xD0)
@@ -368,12 +389,12 @@ def test_shadow_slot_before_honest_decrypts_under_honest_cek() -> None:
     hashes = _hashes_for(plaintext)
     hashes_hash = item_hashes_hash(hashes)
 
-    forged = _wrap_slot_x25519(nonce, pub, bytes([0x01] * 32), attacker_cek, 0)
-    honest = _wrap_slot_x25519(nonce, pub, bytes([0x02] * 32), honest_cek, 1)
+    forged = wrap_slot_x25519(nonce, pub, bytes([0x01] * 32), attacker_cek)
+    honest = wrap_slot_x25519(nonce, pub, bytes([0x02] * 32), honest_cek)
     slots = (forged, honest)
-    slots_hash = _compute_slots_hash(nonce, slots, "x25519", hashes_hash)
-    slots_mac = _slots_mac_from_hash(honest_cek, slots_hash)
-    ciphertext = stream_seal(_slots_payload_key(honest_cek, nonce), plaintext)
+    slots_hash = compute_slots_hash(nonce, slots, "x25519", hashes_hash)
+    slots_mac = slots_mac_from_hash(honest_cek, slots_hash)
+    ciphertext = stream_seal(slots_payload_key(honest_cek, nonce), plaintext)
     envelope = SealedEnvelope(
         scheme=1,
         aead="chacha20-poly1305-stream64k",
@@ -403,20 +424,22 @@ def test_cek_conflict_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     # assumption rules out, so it cannot be constructed from real bytes. Force
     # the condition by stubbing the MAC comparison to accept everything and
     # assert the defence-in-depth conflict scan fails closed.
-    import cardanowall._crypto.sealed_poe as sealed_poe_module
+    from cardanowall._crypto.sealed_poe import item_hashes_hash, unwrap
+    from cardanowall._crypto.sealed_poe.transcript import compute_slots_hash, slots_mac_from_hash
+    from cardanowall._crypto.sealed_poe.wrap import wrap_slot_x25519
 
     priv = _make_priv(0xD4)
     pub = x25519_public_key(priv)
     nonce = bytes((0xE4 + i) & 0xFF for i in range(24))
     plaintext = b"conflict probe"
     hashes = _hashes_for(plaintext)
-    hashes_hash = sealed_poe_module.item_hashes_hash(hashes)
+    hashes_hash = item_hashes_hash(hashes)
 
-    slot_a = sealed_poe_module._wrap_slot_x25519(nonce, pub, bytes([0x03] * 32), b"\xaa" * 32, 0)
-    slot_b = sealed_poe_module._wrap_slot_x25519(nonce, pub, bytes([0x04] * 32), b"\xbb" * 32, 1)
+    slot_a = wrap_slot_x25519(nonce, pub, bytes([0x03] * 32), b"\xaa" * 32)
+    slot_b = wrap_slot_x25519(nonce, pub, bytes([0x04] * 32), b"\xbb" * 32)
     slots = (slot_a, slot_b)
-    slots_hash = sealed_poe_module._compute_slots_hash(nonce, slots, "x25519", hashes_hash)
-    slots_mac = sealed_poe_module._slots_mac_from_hash(b"\xaa" * 32, slots_hash)
+    slots_hash = compute_slots_hash(nonce, slots, "x25519", hashes_hash)
+    slots_mac = slots_mac_from_hash(b"\xaa" * 32, slots_hash)
     envelope = SealedEnvelope(
         scheme=1,
         aead="chacha20-poly1305-stream64k",
@@ -426,9 +449,7 @@ def test_cek_conflict_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
         slots_mac=slots_mac,
     )
 
-    monkeypatch.setattr(
-        sealed_poe_module, "_slots_mac_from_hash", lambda cek, slots_hash: slots_mac
-    )
+    monkeypatch.setattr(unwrap, "slots_mac_from_hash", lambda cek, slots_hash: slots_mac)
 
     res = ecies_sealed_poe_unwrap(
         envelope=envelope, ciphertext=b"\x00" * 16, hashes=hashes, recipient_secret_key=priv
@@ -447,7 +468,10 @@ def test_tampered_slots_mac_with_open_slot_is_tampered_header() -> None:
     plaintext = b"mac binding"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(priv)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(priv)],
+        hashes=hashes,
+        kem="x25519",
     )
     tampered = SealedEnvelope(
         scheme=1,
@@ -469,7 +493,10 @@ def test_hashes_splice_is_rejected_at_the_mac() -> None:
     plaintext = b"hashes splice"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(priv)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(priv)],
+        hashes=hashes,
+        kem="x25519",
     )
     res = ecies_sealed_poe_unwrap(
         envelope=out.envelope,
@@ -486,7 +513,10 @@ def test_stream_tamper_is_tampered_ciphertext() -> None:
     plaintext = b"stream tamper"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(priv)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(priv)],
+        hashes=hashes,
+        kem="x25519",
     )
     flipped = bytes([out.ciphertext[0] ^ 0x01]) + out.ciphertext[1:]
     res = ecies_sealed_poe_unwrap(
@@ -502,7 +532,10 @@ def test_wrong_recipient_surfaces_wrong_recipient_key() -> None:
     plaintext = b"z"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(target)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(target)],
+        hashes=hashes,
+        kem="x25519",
     )
     res = ecies_sealed_poe_unwrap(
         envelope=out.envelope,
@@ -528,6 +561,7 @@ def _multi_setup(n: int, holder_idx: int) -> tuple[SealedPoeOutput, dict[str, by
         plaintext=plaintext,
         recipient_public_keys=[publics[holder_idx]],
         hashes=hashes,
+        kem="x25519",
     )
     return out, hashes, privs
 
@@ -626,7 +660,7 @@ def test_unwrap_enters_all_slots_regardless_of_match_position() -> None:
     plaintext = b"constant-time-N enters all slots"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=recipient_publics, hashes=hashes
+        plaintext=plaintext, recipient_public_keys=recipient_publics, hashes=hashes, kem="x25519"
     )
     for idx in (0, n // 2, n - 1):
         slots_attempted: list[int] = []
@@ -730,15 +764,14 @@ def test_hybrid_slots_mac_covers_kem_ct() -> None:
     pub_b, _seed_b = xwing_keygen(b"\x22" * 32)
     plaintext = b"hybrid-slots-mac-kem-ct-coverage"
     hashes = _hashes_for(plaintext)
-    out = ecies_sealed_poe_wrap(
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=plaintext,
         recipient_public_keys=[pub_a, pub_b],
         hashes=hashes,
         kem="mlkem768x25519",
         cek=b"\xab" * 32,
         nonce=b"\xcd" * 24,
-        eseeds=[b"\xe1" * 64, b"\xe2" * 64],
-        skip_shuffle=True,
+        ephemeral_secrets=[b"\xe1" * 64, b"\xe2" * 64],
     )
     clean = ecies_sealed_poe_unwrap(
         envelope=out.envelope, ciphertext=out.ciphertext, hashes=hashes, recipient_secret_key=seed_a
@@ -866,7 +899,10 @@ def test_wrap_unwrap_byte_field_names_match_spec() -> None:
     pub = x25519_public_key(priv)
     plaintext = b"x"
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[pub], hashes=_hashes_for(plaintext)
+        plaintext=plaintext,
+        recipient_public_keys=[pub],
+        hashes=_hashes_for(plaintext),
+        kem="x25519",
     )
     env = out.envelope
     assert hasattr(env, "scheme") and env.scheme == 1
@@ -880,12 +916,6 @@ def test_wrap_unwrap_byte_field_names_match_spec() -> None:
     assert hasattr(slot, "epk") and len(slot.epk) == 32
     assert hasattr(slot, "wrap") and len(slot.wrap) == 48
     assert not hasattr(slot, "kem")
-
-
-def test_unwrap_reason_constants_match_strings() -> None:
-    assert UNWRAP_REASON_WRONG_RECIPIENT_KEY == "WRONG_RECIPIENT_KEY"
-    assert UNWRAP_REASON_TAMPERED_HEADER == "TAMPERED_HEADER"
-    assert UNWRAP_REASON_TAMPERED_CIPHERTEXT == "TAMPERED_CIPHERTEXT"
 
 
 # ---------------------------------------------------------------------------

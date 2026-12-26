@@ -1,0 +1,582 @@
+{
+  "description": "Raw 2xx answers of a gateway and what a client makes of each: ok, failure (one file refused), accepted (still being stored), failed (the record failed for good), malformed (not an answer the client can rely on). The 'uploads' answers are also given to the helper that uploads one file, for a file of the bytes 01 02 03: 'helper' says what it makes of an answer where that differs, and 'invalid_receipt' is an answer that is not the receipt of that file on Arweave. 'session_grid' is about the chunks a gateway cuts a file into when it opens an upload session: 'ok' when a file of 'total_bytes' can be cut that way and neither number is beyond what a client is ready to hold, malformed otherwise. 'session_status' is the status of an open session of a 20-byte file in chunks of 16 bytes that is continued, and 'sends' the chunks sent for it. 'session_repair' is a session of the same file whose completion was refused once as incomplete: 'status' is what its status says then, on top of the session as it was created, and 'sends' the chunks sent again.",
+  "uploads": [
+    {
+      "name": "stored",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":true,\"uri\":\"ar://KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK\",\"sha256\":\"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81\",\"bytes\":3}]}",
+      "expect": "ok"
+    },
+    {
+      "name": "stored-with-charge-and-unknown-member",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":true,\"uri\":\"ar://KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK\",\"sha256\":\"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81\",\"bytes\":3,\"charged_usd_micros\":\"12\",\"later\":true}]}",
+      "expect": "ok"
+    },
+    {
+      "name": "stored-other-content",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":true,\"uri\":\"ar://KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK\",\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"bytes\":3}]}",
+      "expect": "ok",
+      "helper": "invalid_receipt"
+    },
+    {
+      "name": "stored-another-length",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":true,\"uri\":\"ar://KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK\",\"sha256\":\"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81\",\"bytes\":4}]}",
+      "expect": "ok",
+      "helper": "invalid_receipt"
+    },
+    {
+      "name": "stored-outside-arweave",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":true,\"uri\":\"https://files.example/abc\",\"sha256\":\"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81\",\"bytes\":3}]}",
+      "expect": "ok",
+      "helper": "invalid_receipt"
+    },
+    {
+      "name": "stored-under-an-identifier-that-is-too-short",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":true,\"uri\":\"ar://abc\",\"sha256\":\"039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81\",\"bytes\":3}]}",
+      "expect": "ok",
+      "helper": "invalid_receipt"
+    },
+    {
+      "name": "refused",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":false,\"error\":{\"code\":\"insufficient-funds\",\"detail\":\"top up\"}}]}",
+      "expect": "failure"
+    },
+    {
+      "name": "accepted",
+      "body": "{\"uploads\":[{\"idx\":0,\"accepted\":true,\"attempt_id\":\"0198f0c4-7b1e-7000-8000-000000000001\"}]}",
+      "expect": "accepted"
+    },
+    {
+      "name": "empty-body",
+      "body": "",
+      "expect": "malformed"
+    },
+    {
+      "name": "html-body",
+      "body": "<html><body>ok</body></html>",
+      "expect": "malformed"
+    },
+    {
+      "name": "json-null",
+      "body": "null",
+      "expect": "malformed"
+    },
+    {
+      "name": "no-uploads-member",
+      "body": "{}",
+      "expect": "malformed"
+    },
+    {
+      "name": "uploads-not-an-array",
+      "body": "{\"uploads\":{}}",
+      "expect": "malformed"
+    },
+    {
+      "name": "entry-of-no-known-kind",
+      "body": "{\"uploads\":[{\"idx\":0}]}",
+      "expect": "malformed"
+    },
+    {
+      "name": "stored-without-uri",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":true,\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"bytes\":5}]}",
+      "expect": "malformed"
+    },
+    {
+      "name": "accepted-without-attempt-id",
+      "body": "{\"uploads\":[{\"idx\":0,\"accepted\":true}]}",
+      "expect": "malformed"
+    },
+    {
+      "name": "refused-without-error",
+      "body": "{\"uploads\":[{\"idx\":0,\"ok\":false}]}",
+      "expect": "malformed"
+    }
+  ],
+  "publish": [
+    {
+      "name": "fresh",
+      "http_status": 202,
+      "body": "{\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"tx_hash\":null,\"status\":\"submitting\",\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "ok",
+      "dedup_hit": false
+    },
+    {
+      "name": "deduplicated",
+      "http_status": 200,
+      "body": "{\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"tx_hash\":\"abababababababababababababababababababababababababababababababab\",\"status\":\"confirmed\",\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "ok",
+      "dedup_hit": true
+    },
+    {
+      "name": "status-from-a-newer-gateway",
+      "http_status": 202,
+      "body": "{\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"tx_hash\":null,\"status\":\"queued\",\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "ok",
+      "dedup_hit": false
+    },
+    {
+      "name": "deduplicated-onto-a-failed-record",
+      "http_status": 200,
+      "body": "{\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"tx_hash\":null,\"status\":\"permanent_failure\",\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "failed"
+    },
+    {
+      "name": "deduplicated-onto-a-failed-record-wire-name",
+      "http_status": 200,
+      "body": "{\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"tx_hash\":null,\"status\":\"failed\",\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "failed"
+    },
+    {
+      "name": "empty-body",
+      "http_status": 200,
+      "body": "",
+      "expect": "malformed"
+    },
+    {
+      "name": "html-body",
+      "http_status": 200,
+      "body": "<html></html>",
+      "expect": "malformed"
+    },
+    {
+      "name": "json-array",
+      "http_status": 200,
+      "body": "[]",
+      "expect": "malformed"
+    },
+    {
+      "name": "empty-object",
+      "http_status": 200,
+      "body": "{}",
+      "expect": "malformed"
+    },
+    {
+      "name": "empty-id",
+      "http_status": 202,
+      "body": "{\"id\":\"\",\"tx_hash\":null,\"status\":\"submitting\",\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "no-status",
+      "http_status": 202,
+      "body": "{\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"tx_hash\":null,\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "id-not-a-string",
+      "http_status": 202,
+      "body": "{\"id\":7,\"tx_hash\":null,\"status\":\"submitting\",\"items_count\":1,\"signed\":false,\"sealed\":false,\"items\":[],\"conformance_profile\":\"core\",\"balance_after_usd_micros\":\"1000000\"}",
+      "expect": "malformed"
+    }
+  ],
+  "quote": [
+    {
+      "name": "full",
+      "body": "{\"quote_id\":\"0198f0c4-7b1e-7000-8000-000000000001\",\"amount\":\"1000\",\"currency\":\"USD\",\"expires_at\":\"2099-01-01T00:00:00Z\"}",
+      "expect": "ok"
+    },
+    {
+      "name": "empty-body",
+      "body": "",
+      "expect": "malformed"
+    },
+    {
+      "name": "no-quote-id",
+      "body": "{\"amount\":\"1000\",\"currency\":\"USD\",\"expires_at\":\"2099-01-01T00:00:00Z\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "amount-as-a-number",
+      "body": "{\"quote_id\":\"0198f0c4-7b1e-7000-8000-000000000001\",\"amount\":1000,\"currency\":\"USD\",\"expires_at\":\"2099-01-01T00:00:00Z\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "empty-expiry",
+      "body": "{\"quote_id\":\"0198f0c4-7b1e-7000-8000-000000000001\",\"amount\":\"1000\",\"currency\":\"USD\",\"expires_at\":\"\"}",
+      "expect": "malformed"
+    }
+  ],
+  "records_list": [
+    {
+      "name": "a-record-still-being-submitted-first",
+      "body": "{\"object\":\"list\",\"data\":[{\"tx_hash\":null,\"status\":\"submitting\",\"block_height\":null,\"block_time\":null,\"num_confirmations\":0,\"scheme\":1,\"item_count\":2,\"signer_ed25519\":null,\"metadata_cbor_base64\":\"oA==\",\"conformance_profile\":\"sealed\",\"account_id\":\"acct_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\"},{\"tx_hash\":\"abababababababababababababababababababababababababababababababab\",\"status\":\"confirming\",\"block_height\":100,\"block_time\":\"2026-01-01T00:00:00+00:00\",\"num_confirmations\":3,\"scheme\":0,\"item_count\":1,\"signer_ed25519\":null,\"metadata_cbor_base64\":\"oA==\",\"conformance_profile\":\"core\"}],\"has_more\":false,\"next_cursor\":null,\"url\":\"/api/v1/records\"}",
+      "expect": "ok",
+      "tx_hashes": [
+        null,
+        "abababababababababababababababababababababababababababababababab"
+      ],
+      "tip_block_height": 102
+    },
+    {
+      "name": "empty-page",
+      "body": "{\"object\":\"list\",\"data\":[],\"has_more\":false,\"next_cursor\":null,\"url\":\"/api/v1/records\"}",
+      "expect": "ok",
+      "tx_hashes": [],
+      "tip_block_height": null
+    },
+    {
+      "name": "tip-reported-by-the-gateway",
+      "body": "{\"object\":\"list\",\"data\":[{\"tx_hash\":null,\"status\":\"submitting\",\"block_height\":null,\"block_time\":null,\"num_confirmations\":0,\"scheme\":1,\"item_count\":2,\"signer_ed25519\":null,\"metadata_cbor_base64\":\"oA==\",\"conformance_profile\":\"sealed\",\"account_id\":\"acct_01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"id\":\"poe_01ARZ3NDEKTSV4RRFFQ69G5FAV\"},{\"tx_hash\":\"abababababababababababababababababababababababababababababababab\",\"status\":\"confirming\",\"block_height\":100,\"block_time\":\"2026-01-01T00:00:00+00:00\",\"num_confirmations\":3,\"scheme\":0,\"item_count\":1,\"signer_ed25519\":null,\"metadata_cbor_base64\":\"oA==\",\"conformance_profile\":\"core\"}],\"has_more\":false,\"next_cursor\":null,\"url\":\"/api/v1/records\",\"tip_block_height\":500}",
+      "expect": "ok",
+      "tx_hashes": [
+        null,
+        "abababababababababababababababababababababababababababababababab"
+      ],
+      "tip_block_height": 500
+    },
+    {
+      "name": "empty-body",
+      "body": "",
+      "expect": "malformed"
+    },
+    {
+      "name": "no-data",
+      "body": "{\"object\":\"list\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "data-not-an-array",
+      "body": "{\"object\":\"list\",\"data\":null,\"has_more\":false,\"next_cursor\":null,\"url\":\"/api/v1/records\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "no-has-more",
+      "body": "{\"object\":\"list\",\"data\":[],\"next_cursor\":null,\"url\":\"/api/v1/records\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "has-more-not-a-boolean",
+      "body": "{\"object\":\"list\",\"data\":[],\"has_more\":\"false\",\"next_cursor\":null,\"url\":\"/api/v1/records\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "more-pages-and-a-cursor",
+      "body": "{\"object\":\"list\",\"data\":[],\"has_more\":true,\"next_cursor\":\"c-2\",\"url\":\"/api/v1/records\"}",
+      "expect": "ok",
+      "tx_hashes": [],
+      "tip_block_height": null
+    },
+    {
+      "name": "more-pages-without-a-cursor",
+      "body": "{\"object\":\"list\",\"data\":[],\"has_more\":true,\"next_cursor\":null,\"url\":\"/api/v1/records\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "more-pages-and-an-empty-cursor",
+      "body": "{\"object\":\"list\",\"data\":[],\"has_more\":true,\"next_cursor\":\"\",\"url\":\"/api/v1/records\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "more-pages-and-a-cursor-that-is-no-string",
+      "body": "{\"object\":\"list\",\"data\":[],\"has_more\":true,\"next_cursor\":2,\"url\":\"/api/v1/records\"}",
+      "expect": "malformed"
+    }
+  ],
+  "records_count": [
+    {
+      "name": "zero",
+      "body": "{\"object\":\"count\",\"count\":0,\"url\":\"/x\"}",
+      "expect": "ok"
+    },
+    {
+      "name": "negative",
+      "body": "{\"object\":\"count\",\"count\":-1,\"url\":\"/x\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "a-string",
+      "body": "{\"object\":\"count\",\"count\":\"3\",\"url\":\"/x\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "missing",
+      "body": "{}",
+      "expect": "malformed"
+    }
+  ],
+  "balance": [
+    {
+      "name": "positive",
+      "body": "{\"balance_usd_micros\":\"12\"}",
+      "expect": "ok"
+    },
+    {
+      "name": "negative",
+      "body": "{\"balance_usd_micros\":\"-12\"}",
+      "expect": "ok"
+    },
+    {
+      "name": "a-number",
+      "body": "{\"balance_usd_micros\":12}",
+      "expect": "malformed"
+    },
+    {
+      "name": "not-digits",
+      "body": "{\"balance_usd_micros\":\"1.5\"}",
+      "expect": "malformed"
+    },
+    {
+      "name": "empty-body",
+      "body": "",
+      "expect": "malformed"
+    }
+  ],
+  "session_grid": [
+    {
+      "name": "last-chunk-shorter",
+      "total_bytes": 20,
+      "chunk_bytes": 16,
+      "chunk_count": 2,
+      "expect": "ok"
+    },
+    {
+      "name": "whole-chunks",
+      "total_bytes": 32,
+      "chunk_bytes": 16,
+      "chunk_count": 2,
+      "expect": "ok"
+    },
+    {
+      "name": "largest-chunk",
+      "total_bytes": 20,
+      "chunk_bytes": 1073741824,
+      "chunk_count": 1,
+      "expect": "ok"
+    },
+    {
+      "name": "chunk-of-more-than-1-gib",
+      "total_bytes": 20,
+      "chunk_bytes": 1073741825,
+      "chunk_count": 1,
+      "expect": "malformed"
+    },
+    {
+      "name": "more-than-a-million-chunks",
+      "total_bytes": 1000001,
+      "chunk_bytes": 1,
+      "chunk_count": 1000001,
+      "expect": "malformed"
+    },
+    {
+      "name": "one-chunk-too-few",
+      "total_bytes": 20,
+      "chunk_bytes": 16,
+      "chunk_count": 1,
+      "expect": "malformed"
+    },
+    {
+      "name": "one-chunk-too-many",
+      "total_bytes": 20,
+      "chunk_bytes": 16,
+      "chunk_count": 3,
+      "expect": "malformed"
+    },
+    {
+      "name": "no-chunks",
+      "total_bytes": 20,
+      "chunk_bytes": 16,
+      "chunk_count": 0,
+      "expect": "malformed"
+    },
+    {
+      "name": "chunk-of-no-bytes",
+      "total_bytes": 20,
+      "chunk_bytes": 0,
+      "chunk_count": 2,
+      "expect": "malformed"
+    }
+  ],
+  "session_status": [
+    {
+      "name": "missing-listed",
+      "received": [
+        0
+      ],
+      "missing": [
+        1
+      ],
+      "expect": "ok",
+      "sends": [
+        1
+      ]
+    },
+    {
+      "name": "missing-left-out",
+      "received": [
+        0
+      ],
+      "expect": "ok",
+      "sends": [
+        1
+      ]
+    },
+    {
+      "name": "missing-decides-over-received",
+      "received": [
+        0
+      ],
+      "missing": [
+        0,
+        1
+      ],
+      "expect": "ok",
+      "sends": [
+        0,
+        1
+      ]
+    },
+    {
+      "name": "nothing-missing",
+      "received": [
+        0,
+        1
+      ],
+      "missing": [],
+      "expect": "ok",
+      "sends": []
+    },
+    {
+      "name": "missing-past-the-grid",
+      "received": [],
+      "missing": [
+        0,
+        2
+      ],
+      "expect": "malformed",
+      "sends": []
+    },
+    {
+      "name": "missing-names-a-chunk-twice",
+      "received": [
+        0
+      ],
+      "missing": [
+        1,
+        1
+      ],
+      "expect": "malformed",
+      "sends": []
+    },
+    {
+      "name": "received-past-the-grid",
+      "received": [
+        2
+      ],
+      "missing": [
+        0,
+        1
+      ],
+      "expect": "malformed",
+      "sends": []
+    },
+    {
+      "name": "received-names-a-chunk-twice",
+      "received": [
+        0,
+        0
+      ],
+      "missing": [
+        1
+      ],
+      "expect": "malformed",
+      "sends": []
+    }
+  ],
+  "session_repair": [
+    {
+      "name": "one-chunk-missing",
+      "status": {
+        "received": [
+          0
+        ],
+        "missing": [
+          1
+        ]
+      },
+      "expect": "ok",
+      "sends": [
+        1
+      ]
+    },
+    {
+      "name": "nothing-missing",
+      "status": {
+        "received": [
+          0,
+          1
+        ],
+        "missing": []
+      },
+      "expect": "ok",
+      "sends": []
+    },
+    {
+      "name": "another-grid",
+      "status": {
+        "chunk_bytes": 10,
+        "received": [
+          0
+        ],
+        "missing": [
+          1
+        ]
+      },
+      "expect": "malformed",
+      "sends": []
+    },
+    {
+      "name": "another-size",
+      "status": {
+        "total_bytes": 21,
+        "received": [
+          0
+        ],
+        "missing": [
+          1
+        ]
+      },
+      "expect": "malformed",
+      "sends": []
+    },
+    {
+      "name": "other-content",
+      "status": {
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "received": [
+          0
+        ],
+        "missing": [
+          1
+        ]
+      },
+      "expect": "malformed",
+      "sends": []
+    },
+    {
+      "name": "another-session",
+      "status": {
+        "session_id": "sess-other",
+        "received": [
+          0
+        ],
+        "missing": [
+          1
+        ]
+      },
+      "expect": "malformed",
+      "sends": []
+    },
+    {
+      "name": "a-chunk-past-the-grid",
+      "status": {
+        "received": [
+          0
+        ],
+        "missing": [
+          2
+        ]
+      },
+      "expect": "malformed",
+      "sends": []
+    }
+  ]
+}

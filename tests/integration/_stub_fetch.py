@@ -1,16 +1,14 @@
-"""Stubbed FetchOutbound that replays captured gateway responses.
+"""A transport that replays the answers a corpus record captured.
 
-Routes URL -> captured response from the corpus record. Raises on miss so the
-test fails with an informative diagnostic.
+An address is routed to its captured answer; one the record has no answer for
+fails the test with the address named.
 
-Two confirmation paths are supported:
-  * Koios       — `/tx_cbor` + `/tx_info` (block_height) + `/tip` (block_height).
-  * Blockfrost  — `/txs/{hash}/cbor` + `/txs/{hash}` + `/blocks/latest`.
-The verifier derives confirmations as `max(0, tipHeight - txHeight + 1)`
-(blocks + 1) on both paths.
+Two explorers are served: Koios (``/tx_cbor``, ``/tx_info``, ``/tip``) and
+Blockfrost (``/txs/{hash}/cbor``, ``/txs/{hash}``, ``/blocks/latest``). On
+both, the depth is the tip height less the block height, plus one.
 
-JSON is serialised with compact separators so the byte counts surfaced in
-`auditTrail[].bytes` match the TypeScript twin (`JSON.stringify`) byte-for-byte.
+JSON is written without spaces, so that the byte counts of the audit trail
+are those of every other implementation.
 """
 
 from __future__ import annotations
@@ -28,8 +26,9 @@ from ._corpus_schema import CorpusRecord
 
 
 def _json_response(value: Any) -> FetchOutboundResult:
-    body = json.dumps(value, separators=(",", ":")).encode("utf-8")
-    return FetchOutboundResult(status=200, bytes=body, duration_ms=1)
+    return FetchOutboundResult(
+        status=200, body=json.dumps(value, separators=(",", ":")).encode("utf-8")
+    )
 
 
 def stub_fetch_from_record(record: CorpusRecord) -> FetchOutbound:
@@ -37,24 +36,23 @@ def stub_fetch_from_record(record: CorpusRecord) -> FetchOutbound:
     arweave = captures.get("arweave_responses", {})
 
     async def stub(url: str, opts: FetchOutboundOptions) -> FetchOutboundResult:
-        # Koios confirmation path.
         if url.endswith("/tx_cbor"):
             return _json_response(captures.get("koios_tx_cbor", []))
         if url.endswith("/tx_info"):
             return _json_response(captures.get("koios_tx_info", []))
         if url.endswith("/tip"):
             return _json_response(captures.get("koios_tip", []))
-        # Blockfrost confirmation path.
         if url.endswith("/blocks/latest"):
             return _json_response(captures.get("blockfrost_blocks_latest", {}))
         if url.endswith("/cbor") and "/txs/" in url:
             return _json_response(captures.get("blockfrost_tx_cbor", {}))
         if "/txs/" in url:
             return _json_response(captures.get("blockfrost_tx", {}))
-        # Captured Arweave content (item bytes, leaves-lists, sealed ciphertext).
+        # Captured content (item bytes, leaves lists, ciphertext) is served by
+        # its transaction id, whichever gateway the verifier asks for it.
         for ar_tx_id, hex_str in arweave.items():
-            if url == f"https://arweave.net/{ar_tx_id}":
-                return FetchOutboundResult(status=200, bytes=bytes.fromhex(hex_str), duration_ms=1)
+            if url.endswith(f"/{ar_tx_id}"):
+                return FetchOutboundResult(status=200, body=bytes.fromhex(hex_str))
         raise RuntimeError(f"stub_fetch: no captured response for {opts.method} {url}")
 
     return stub

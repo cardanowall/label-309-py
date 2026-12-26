@@ -42,6 +42,7 @@ def test_inbox_readability_across_three_rotations() -> None:
     out = ecies_sealed_poe_wrap(
         plaintext=EXPECTED_PLAINTEXT,
         hashes=hashes,
+        kem="x25519",
         recipient_public_keys=[x0["public_key"], pad1["public_key"], pad2["public_key"]],
     )
 
@@ -92,6 +93,7 @@ def test_inbox_readability_no_match_after_rotation_returns_wrong_recipient_key()
     out = ecies_sealed_poe_wrap(
         plaintext=EXPECTED_PLAINTEXT,
         hashes=hashes,
+        kem="x25519",
         recipient_public_keys=[pad1["public_key"], pad2["public_key"], pad3["public_key"]],
     )
     ordered = [x_user_a["secret_key"], x_user_b["secret_key"]]

@@ -11,9 +11,14 @@ into single calls for the common shapes:
 
 3. :py:meth:`PoeNamespace.publish_merkle` — anchor an arbitrary number of
    leaf hashes under a single RFC 9162 §2.1.1 root, with the leaves-list
-   CBOR uploaded to Arweave via /uploads. The helper quotes internally from
-   the exact-width record-size estimate, enforces the caller's price cap,
-   and refreshes the price lock when the upload outlived it.
+   CBOR uploaded to Arweave. The helper quotes internally from the
+   exact-width record-size estimate, enforces the caller's price cap, and
+   refreshes the price lock when the upload outlived it.
+
+A quote and a publish are each sent once: the SDK never repeats them. A helper
+that gets its own quote sends no ``Idempotency-Key`` on the publish: a retry
+carries a new ``quote_id``, so its body differs and a key could only produce a
+conflict, while without one the gateway deduplicates on the record bytes.
 
 The sealed-PoE flow lives in :mod:`cardanowall.client.sealed`: the two-phase
 ``seal_prepare`` / ``submit_sealed`` pair plus the one-shot
@@ -30,13 +35,12 @@ Parity twin: the publish helpers in ``@cardanowall/sdk-ts``.
 
 from __future__ import annotations
 
-import json
+import inspect
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, TypedDict, cast, runtime_checkable
-
-import httpx
+from typing import Literal, Protocol, TypedDict, cast, runtime_checkable
 
 from cardanowall._crypto.hash import blake2b_256, sha256
 from cardanowall._crypto.merkle_leaves_list import encode_leaves_list
@@ -56,40 +60,27 @@ from cardanowall.poe_standard import (
 
 from .max_usd_exceeded_error import MaxUsdExceededError
 from .off_host_sign import assemble_cose_sign1, prepare_sig_structure
-from .parse_http_error import parse_http_error
-from .partial_upload_error import PartialUploadError
-from .resumable_upload import (
-    RESUMABLE_THRESHOLD_BYTES,
-    upload_resumable,
-)
-from .resumable_upload import (
-    _ResolvedConfig as _ResumableResolvedConfig,
-)
+from .poe_wire import QuoteInput, request_quote, submit_record
+from .resumable_upload import _is_charge, upload_resumable
+from .transport import ResolvedConfig
 from .types import (
     PoeStatus,
     PublishResponse,
     QuoteResponse,
-    StorageTarget,
-    UploadsResponse,
 )
 
 _ED25519_PUBLIC_KEY_LENGTH = 32
 _ED25519_SIGNATURE_LENGTH = 64
 _LEAF_DIGEST_LENGTH = 32
-# The transaction-hash width `supersedes` carries as lowercase hex.
-_SUPERSEDES_HEX_LENGTH = 64
-_STORAGE_TARGET_ARWEAVE: Literal["arweave"] = "arweave"
+# `supersedes` is the hash of the superseded transaction: exactly 64 hex
+# characters and nothing else.
+_SUPERSEDES_HEX_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 # An Arweave transaction id is always 43 base64url characters, so a not-yet-
 # minted `ar://<tx>` URI has a fixed final width. Charging a placeholder of
 # exactly that width in a pre-upload record-size estimate keeps the quoted
 # `record_bytes` an upper bound of the published record.
 _ARWEAVE_TX_ID_CHARS = 43
-
-# The prefix of the deterministic leaves-list upload idempotency key.
-_MERKLE_UPLOAD_KEY_PREFIX = "merkle1-"
-# How many leading hex characters of the leaves-list digest the key carries.
-_MERKLE_UPLOAD_KEY_DIGEST_CHARS = 32
 
 # The quote-expiry safety margin: a quote expiring within this window is
 # refreshed rather than raced against the gateway's TTL check at consume time.
@@ -135,6 +126,9 @@ class PublishError(Exception):
     - ``"INVALID_DIGEST"`` — supplied hex digest is wrong length / non-hex.
     - ``"INVALID_RECIPIENT"`` — recipient public key is wrong length.
     - ``"UNSUPPORTED_HASH_ALG"`` — hash algorithm not registered.
+    - ``"INVALID_QUOTE_AMOUNT"`` — a quote is not in USD, or its ``amount`` is
+      not a string of decimal digits, so it cannot be compared with a price
+      cap.
     - ``"INVALID_SUPERSEDES"`` — ``supersedes`` was not the 64-hex hash of the
       superseded transaction.
     - ``"INVALID_URI"`` — a content/mirror URI is not a well-formed member of
@@ -147,30 +141,13 @@ class PublishError(Exception):
     INVALID_DIGEST = "INVALID_DIGEST"
     INVALID_RECIPIENT = "INVALID_RECIPIENT"
     UNSUPPORTED_HASH_ALG = "UNSUPPORTED_HASH_ALG"
+    INVALID_QUOTE_AMOUNT = "INVALID_QUOTE_AMOUNT"
     INVALID_SUPERSEDES = "INVALID_SUPERSEDES"
     INVALID_URI = "INVALID_URI"
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
         self.code: str = code
-
-
-@dataclass(frozen=True)
-class _ResolvedPublishConfig:
-    api_key: str | None
-    base_url: str
-    http_client: httpx.AsyncClient
-
-
-@dataclass(frozen=True)
-class _QuoteRequest:
-    """The byte counts a ``POST /poe/quote`` prices: the estimated canonical
-    record size, the total sealed-slot count, and the total off-chain storage
-    bytes."""
-
-    record_bytes: int
-    recipient_count: int
-    file_bytes_total: int
 
 
 class PublishContentInput(TypedDict, total=False):
@@ -226,12 +203,9 @@ class PublishMerkleInput(TypedDict, total=False):
     # The 64-hex transaction hash of the record this batch supersedes.
     supersedes: str
     signer: Signer
-    # Refuse to publish when the quoted price exceeds this many USD
-    # micro-cents (1 USD = 1,000,000).
+    # Refuse to publish when the price exceeds this many USD micro-cents
+    # (1 USD = 1,000,000).
     max_usd_micros: int
-    # Idempotency key for the publish call. The leaves-list upload uses its
-    # own deterministic key derived from the leaves-list bytes.
-    idempotency_key: str
     # Requested chunk size when the leaves-list exceeds the single-shot
     # threshold and is uploaded as a resumable session; the server clamps it
     # to its max_chunk_bytes.
@@ -300,13 +274,14 @@ def parse_supersedes_hex(value: str) -> bytes | None:
     """Parse a ``supersedes`` value into the 32-byte transaction hash the record
     carries, or ``None`` when it is not exactly 64 hex characters. Shared by
     every producer path so ``supersedes`` validation is identical across the
-    SDK."""
-    if len(value) != _SUPERSEDES_HEX_LENGTH:
+    SDK.
+
+    The grammar is checked before decoding because ``bytes.fromhex`` skips
+    whitespace: a padded value would otherwise pass in one SDK and fail in
+    another."""
+    if _SUPERSEDES_HEX_RE.fullmatch(value) is None:
         return None
-    try:
-        return bytes.fromhex(value)
-    except ValueError:
-        return None
+    return bytes.fromhex(value)
 
 
 def _resolve_supersedes(supersedes: str | None) -> bytes | None:
@@ -362,7 +337,7 @@ async def _invoke_signer(signer: Signer, sig_structure_bytes: bytes) -> bytes:
     result = signer.sign(sig_structure_bytes)
     # Accept both sync and async signers — KMS clients are typically async,
     # in-memory ones are sync.
-    if hasattr(result, "__await__"):
+    if inspect.isawaitable(result):
         sig = await result
     else:
         sig = result
@@ -374,53 +349,6 @@ async def _invoke_signer(signer: Signer, sig_structure_bytes: bytes) -> bytes:
             f"{type(sig).__name__} of length {length_repr}",
         )
     return bytes(sig)
-
-
-def _build_json_headers(api_key: str | None, idempotency_key: str | None = None) -> dict[str, str]:
-    headers = {"content-type": "application/json", "accept": "application/json"}
-    if api_key is not None:
-        headers["authorization"] = f"Bearer {api_key}"
-    if idempotency_key is not None:
-        headers["idempotency-key"] = idempotency_key
-    return headers
-
-
-def _build_multipart_headers(
-    api_key: str | None, idempotency_key: str | None = None
-) -> dict[str, str]:
-    headers = {"accept": "application/json"}
-    if api_key is not None:
-        headers["authorization"] = f"Bearer {api_key}"
-    if idempotency_key is not None:
-        headers["idempotency-key"] = idempotency_key
-    return headers
-
-
-def _parse_retry_after(header: str | None) -> int | None:
-    if header is None:
-        return None
-    try:
-        parsed = int(header)
-    except ValueError:
-        return None
-    return parsed
-
-
-def _raise_for_status(response: httpx.Response) -> None:
-    if response.is_success:
-        return
-    try:
-        body = response.json()
-    except (json.JSONDecodeError, ValueError):
-        body = None
-    request_id = response.headers.get("x-request-id")
-    retry_after_seconds = _parse_retry_after(response.headers.get("retry-after"))
-    raise parse_http_error(
-        http_status=response.status_code,
-        body=body,
-        request_id=request_id,
-        retry_after_seconds=retry_after_seconds,
-    )
 
 
 async def _sign_record(record: PoeRecord, signer: Signer) -> PoeRecord:
@@ -448,43 +376,6 @@ async def _encode_record(record: PoeRecord, signer: Signer | None) -> bytes:
     return encode_poe_record(signed)
 
 
-async def _post_publish(
-    config: _ResolvedPublishConfig,
-    record_bytes_hex: str,
-    quote_id: str,
-    idempotency_key: str | None,
-) -> PublishResponse:
-    body = {"record": record_bytes_hex, "quote_id": quote_id}
-    response = await config.http_client.post(
-        f"{config.base_url}/poe/publish",
-        content=json.dumps(body, separators=(",", ":")),
-        headers=_build_json_headers(config.api_key, idempotency_key),
-    )
-    _raise_for_status(response)
-    parsed: dict[str, object] = response.json()
-    parsed["dedup_hit"] = response.status_code == 200
-    return cast("PublishResponse", parsed)
-
-
-async def _post_quote(
-    config: _ResolvedPublishConfig,
-    request: _QuoteRequest,
-) -> QuoteResponse:
-    """POST a quote request and return the price lock."""
-    body = {
-        "record_bytes": request.record_bytes,
-        "recipient_count": request.recipient_count,
-        "file_bytes_total": request.file_bytes_total,
-    }
-    response = await config.http_client.post(
-        f"{config.base_url}/poe/quote",
-        content=json.dumps(body, separators=(",", ":")),
-        headers=_build_json_headers(config.api_key),
-    )
-    _raise_for_status(response)
-    return cast("QuoteResponse", response.json())
-
-
 def _arweave_uri_placeholder() -> str:
     """A worst-case-width stand-in for a not-yet-minted ``ar://<tx>`` URI,
     used in pre-upload record-size estimates."""
@@ -503,35 +394,219 @@ def _quote_is_fresh(quote: QuoteResponse, *, now: int | None = None) -> bool:
     return current + _QUOTE_EXPIRY_SKEW_SECONDS < expires
 
 
-def _enforce_max_usd_micros(max_usd_micros: int | None, quote: QuoteResponse) -> None:
-    """Refuse to proceed when the quoted price exceeds the caller's cap in
-    USD micro-cents. Money stays an integer in-process and a decimal string
-    on the wire, so the comparison parses the gateway's ``amount`` string
+def _assert_in_usd(quote: QuoteResponse) -> None:
+    """Every number read from a quote is held against micro-USD: the caller's
+    cap, a price shown before, a charge. A quote in another currency has no
+    such number, however its amounts look."""
+    currency = quote.get("currency")
+    if currency != "USD":
+        raise PublishError(
+            PublishError.INVALID_QUOTE_AMOUNT,
+            f"a quote in {currency!r} is not a price in USD",
+        )
+
+
+def _quoted_usd_micros(quote: QuoteResponse) -> int:
+    """The quoted price as an integer. Money stays an integer in-process and a
+    decimal string on the wire, so the gateway's ``amount`` string is parsed
     exactly (digits only — no sign, no whitespace, no fraction)."""
-    if max_usd_micros is None:
-        return
-    amount = quote["amount"]
-    if not (amount.isascii() and amount.isdigit()):
-        raise ValueError(f"quote amount {amount!r} is not a decimal micro-USD string")
-    if int(amount) > max_usd_micros:
-        raise MaxUsdExceededError(amount, max_usd_micros)
+    _assert_in_usd(quote)
+    amount = quote.get("amount")
+    if not isinstance(amount, str) or not (amount.isascii() and amount.isdigit()):
+        raise PublishError(
+            PublishError.INVALID_QUOTE_AMOUNT,
+            f"quote amount {amount!r} is not a decimal micro-USD string",
+        )
+    return int(amount)
 
 
-async def _refresh_quote_if_stale(
-    config: _ResolvedPublishConfig,
-    quote: QuoteResponse,
-    request: _QuoteRequest,
+_QUOTE_PARTS = ("storage_usd_micros", "network_usd_micros", "service_usd_micros")
+
+
+def _quote_parts(quote: QuoteResponse) -> tuple[int, int] | None:
+    """The two things a quote is made of for a publish whose files are stored
+    first, as ``(storage, publish)``: the storage of the files, charged as
+    each file arrives, and what the publish itself charges (network and
+    service). ``None`` when the quote does not carry its parts as plain
+    decimal integers."""
+    _assert_in_usd(quote)
+    # The answer is read as it came: only the members asked for are checked.
+    breakdown: object = quote.get("breakdown")
+    if not isinstance(breakdown, dict):
+        return None
+    parts: list[int] = []
+    for name in _QUOTE_PARTS:
+        part = breakdown.get(name)
+        if not isinstance(part, str) or not (part.isascii() and part.isdigit()):
+            return None
+        parts.append(int(part))
+    return parts[0], parts[1] + parts[2]
+
+
+def _named_charges(charges: Sequence[int | None]) -> int:
+    """The charges the gateway named, added up."""
+    named = 0
+    for charge in charges:
+        if charge is None:
+            continue
+        # Anything else would make the price something other than an integer,
+        # or lower it.
+        if not _is_charge(charge):
+            raise ValueError("a charge is a whole, non-negative number of micro-USD")
+        named += charge
+    return named
+
+
+def _quote_price(quote: QuoteResponse, charges: Sequence[int | None]) -> int:
+    """The price of a quote for files that are all stored: its total, or, when
+    that is more, what is already known to be spent with it. That is every
+    charge named for a file, plus the parts the publish charges."""
+    total = _quoted_usd_micros(quote)
+    parts = _quote_parts(quote)
+    known = _named_charges(charges) + (0 if parts is None else parts[1])
+    return max(known, total)
+
+
+def _refuse_above(max_usd_micros: int, price: int) -> None:
+    if price > max_usd_micros:
+        raise MaxUsdExceededError(str(price), max_usd_micros)
+
+
+@dataclass(frozen=True)
+class FileToStore:
+    """A file of a publish whose files are stored one after the other."""
+
+    bytes: int
+    """The size of the file in bytes."""
+    charged_usd_micros: int | None = None
+    """What the gateway charged for storing it, once it is stored and the
+    answer said so."""
+
+
+def price_while_storing(*, quote: QuoteResponse, files: Sequence[FileToStore]) -> int:
+    """What a publish comes to in total, in micro-USD, while its files are
+    being stored. For a caller who stores several files with
+    ``upload_resumable`` and publishes them in one record: hold this against
+    the price you agreed to before every upload, and
+    :func:`price_after_storing` before the publish. The sealed helpers do both
+    with their ``max_usd_micros``.
+
+    ``quote`` is a quote for the whole publish, all of its files and its
+    record. ``files`` is every file of the publish, stored or not.
+
+    It is what was charged so far, plus a forecast for the other files, plus
+    what the publish charges. The forecast for a file is its share, by size, of
+    the storage part of the quote. A file stored with no charge named, or with
+    a charge of zero, was stored before: its answer does not say what that
+    cost, so it counts with its forecast too. A quote that does not name its
+    parts is shared out as a whole, and the price is then never less than its
+    total.
+
+    Raises :class:`PublishError` (``INVALID_QUOTE_AMOUNT``) for a quote that is
+    not in USD or whose total is not a string of decimal digits, and
+    ``ValueError`` for a size or a charge that is not a whole, non-negative
+    number.
+    """
+    total = _quoted_usd_micros(quote)
+    parts = _quote_parts(quote)
+    charged = _named_charges([file.charged_usd_micros for file in files])
+    for file in files:
+        if isinstance(file.bytes, bool) or not isinstance(file.bytes, int) or file.bytes < 0:
+            raise ValueError("the size of a file is a whole, non-negative number of bytes")
+    all_bytes = sum(file.bytes for file in files)
+    forecast_bytes = sum(file.bytes for file in files if not file.charged_usd_micros)
+    storage, publish = parts if parts is not None else (total, 0)
+    # Rounded down: a forecast that is a fraction too high would refuse a
+    # publish that costs exactly what was agreed to.
+    forecast = storage if all_bytes == 0 else storage * forecast_bytes // all_bytes
+    price = charged + forecast + publish
+    return max(price, total) if parts is None or charged == 0 else price
+
+
+def _enforce_max_usd_micros(
+    max_usd_micros: int | None, *, quote: QuoteResponse, files: Sequence[FileToStore]
+) -> None:
+    """Refuse to go on when what a publish comes to exceeds the caller's cap."""
+    if max_usd_micros is not None:
+        _refuse_above(max_usd_micros, price_while_storing(quote=quote, files=files))
+
+
+def _storage_spent(charges: Sequence[int | None], uploaded_under: QuoteResponse) -> int | None:
+    """What storing the files cost. A charge the gateway named for a file
+    counts as it is. A file without one, or with a charge of zero, was stored
+    before: the answer does not say what that cost, so the storage part of the
+    quote the uploads ran under stands in for the whole set unless the named
+    charges already exceed it. ``None`` when that part is needed and not
+    known."""
+    named = _named_charges(charges)
+    if all(charge is not None and charge > 0 for charge in charges):
+        return named
+    parts = _quote_parts(uploaded_under)
+    return None if parts is None else max(named, parts[0])
+
+
+def price_after_storing(
+    *,
+    uploaded_under: QuoteResponse,
+    to_consume: QuoteResponse,
+    charges: Sequence[int | None],
+) -> int:
+    """What a publish costs in total, in micro-USD, once its files are stored.
+    For a caller who stores content with ``upload_resumable`` and publishes it
+    in a second call: hold this against the price you agreed to before you
+    publish. ``publish_merkle`` and the sealed helpers do so with their
+    ``max_usd_micros``.
+
+    ``uploaded_under`` is the quote the uploads ran under, ``to_consume`` the
+    quote the publish is about to consume (the same one while it is live), and
+    ``charges`` what the gateway charged for each stored file
+    (``charged_usd_micros`` of the upload result), ``None`` where it did not
+    say.
+
+    The total of the quote about to be consumed is not the answer: storage was
+    charged when the bytes arrived, at the price of that moment, and the
+    publish charges only the network and service parts of its quote. So the
+    price is what storage was charged plus those two parts. Where one of them
+    is not known, the total of the quote stands in for the sum, and never less
+    than what is known.
+
+    Raises :class:`PublishError` (``INVALID_QUOTE_AMOUNT``) for a quote that is
+    not in USD, or whose total is needed and is not a string of decimal digits,
+    and ``ValueError`` for a charge that is not a whole, non-negative number.
+    """
+    parts = _quote_parts(to_consume)
+    storage = None if parts is None else _storage_spent(charges, uploaded_under)
+    if parts is None or storage is None:
+        return _quote_price(to_consume, charges)
+    return storage + parts[1]
+
+
+async def _quote_to_publish_with(
+    config: ResolvedConfig,
+    *,
+    uploaded_under: QuoteResponse,
+    quote_request: QuoteInput,
     max_usd_micros: int | None,
+    charges: Sequence[int | None],
 ) -> QuoteResponse:
-    """Re-establish the price lock when a slow step (a storage upload)
-    outlived the quote's TTL: fetch a fresh quote for the same shape and
-    re-enforce the price cap against the NEW price — FX may have moved while
-    the upload ran, and the cap is a promise about what gets spent."""
-    if _quote_is_fresh(quote):
-        return quote
-    fresh = await _post_quote(config, request)
-    _enforce_max_usd_micros(max_usd_micros, fresh)
-    return fresh
+    """The quote to publish with, once the files are stored: the one the
+    uploads ran under while its price lock is still live, a new one for the
+    same shape when a slow upload outlived it. Either way the publish is held
+    to the cap first (:func:`price_after_storing`): the price may have moved
+    while an upload ran, and the cap is a promise about what gets spent."""
+    to_consume = (
+        uploaded_under
+        if _quote_is_fresh(uploaded_under)
+        else await request_quote(config, quote_request)
+    )
+    if max_usd_micros is not None:
+        _refuse_above(
+            max_usd_micros,
+            price_after_storing(
+                uploaded_under=uploaded_under, to_consume=to_consume, charges=charges
+            ),
+        )
+    return to_consume
 
 
 def _rfc3339_to_epoch_seconds(text: str) -> int | None:
@@ -637,88 +712,8 @@ def _days_in_month(year: int, month: int) -> int:
     return 29 if leap else 28
 
 
-async def _post_uploads(
-    config: _ResolvedPublishConfig,
-    blobs: Sequence[bytes],
-    idempotency_key: str | None,
-) -> UploadsResponse:
-    files: list[tuple[str, tuple[str, bytes, str]]] = []
-    for idx, payload in enumerate(blobs):
-        files.append(
-            (
-                f"file_{idx}",
-                (f"file_{idx}.bin", payload, "application/octet-stream"),
-            )
-        )
-    response = await config.http_client.post(
-        f"{config.base_url}/poe/uploads",
-        data={"target": _STORAGE_TARGET_ARWEAVE},
-        files=files,
-        headers=_build_multipart_headers(config.api_key, idempotency_key),
-    )
-    _raise_for_status(response)
-    result: UploadsResponse = response.json()
-    if any(u["ok"] is False for u in result["uploads"]):
-        raise PartialUploadError(result)
-    return result
-
-
-async def _upload_blob(
-    config: _ResolvedPublishConfig,
-    data: bytes,
-    idempotency_key: str | None,
-    chunk_bytes: int | None,
-) -> str:
-    """Upload one blob (sealed ciphertext or Merkle leaves-list) and return its
-    ``ar://`` URI.
-
-    A blob at or below the resumable threshold takes the unchanged single-shot
-    multipart path; a larger blob transparently uses the resumable session flow
-    so a multi-GB ciphertext clears CDN/proxy single-request caps. Both paths
-    end at the same URI, so the publish helpers' signatures and on-chain record
-    shape are unaffected by the blob's size. ``chunk_bytes`` is the requested
-    session chunk size on the resumable path; the server clamps it to its
-    ``max_chunk_bytes`` and its echo is authoritative.
-    """
-    if len(data) <= RESUMABLE_THRESHOLD_BYTES:
-        uploads_resp = await _post_uploads(config, [data], idempotency_key)
-        first = uploads_resp["uploads"][0]
-        # narrowed: _post_uploads raised on any failure, so every entry has ok=True
-        return cast("str", first.get("uri"))
-
-    resumable_config = _ResumableResolvedConfig(
-        api_key=config.api_key,
-        base_url=config.base_url,
-        http_client=config.http_client,
-    )
-
-    async def single_shot(
-        *,
-        target: StorageTarget,
-        data: bytes,
-        idempotency_key: str | None = None,
-    ) -> dict[str, Any]:
-        del target  # the publish blobs always go to the default Arweave target
-        result = await _post_uploads(config, [data], idempotency_key)
-        first = result["uploads"][0]
-        return {
-            "uri": first.get("uri"),
-            "sha256": first.get("sha256"),
-            "bytes": first.get("bytes"),
-        }
-
-    result = await upload_resumable(
-        resumable_config,
-        single_shot,
-        source=data,
-        chunk_bytes=chunk_bytes,
-        idempotency_key=idempotency_key,
-    )
-    return result["uri"]
-
-
 async def publish_content(
-    config: _ResolvedPublishConfig,
+    config: ResolvedConfig,
     *,
     content: bytes | str,
     quote_id: str,
@@ -754,7 +749,9 @@ async def publish_content(
     if supersedes_bytes is not None:
         record["supersedes"] = supersedes_bytes
     record_bytes = await _encode_record(record, signer)
-    return await _post_publish(config, record_bytes.hex(), quote_id, idempotency_key)
+    return await submit_record(
+        config, record=record_bytes, quote_id=quote_id, idempotency_key=idempotency_key
+    )
 
 
 # Both registered hash algorithms produce 32-byte digests. Kept as a per-alg
@@ -766,7 +763,7 @@ _DIGEST_BYTE_LENGTH: dict[SupportedHashAlg, int] = {
 
 
 async def publish_prehashed(
-    config: _ResolvedPublishConfig,
+    config: ResolvedConfig,
     *,
     hashes: dict[SupportedHashAlg, str],
     quote_id: str,
@@ -813,7 +810,9 @@ async def publish_prehashed(
     if supersedes_bytes is not None:
         record["supersedes"] = supersedes_bytes
     record_bytes = await _encode_record(record, signer)
-    return await _post_publish(config, record_bytes.hex(), quote_id, idempotency_key)
+    return await submit_record(
+        config, record=record_bytes, quote_id=quote_id, idempotency_key=idempotency_key
+    )
 
 
 def _envelope_to_wire(envelope: _SealedEnvelopeDataclass) -> EncryptionEnvelope:
@@ -847,7 +846,7 @@ def _envelope_to_wire(envelope: _SealedEnvelopeDataclass) -> EncryptionEnvelope:
 
 
 async def publish_merkle(
-    config: _ResolvedPublishConfig,
+    config: ResolvedConfig,
     *,
     leaves: list[bytes | str],
     signer: Signer | None = None,
@@ -855,7 +854,6 @@ async def publish_merkle(
     leaf_alg: str | None = None,
     max_usd_micros: int | None = None,
     supersedes: str | None = None,
-    idempotency_key: str | None = None,
     chunk_bytes: int | None = None,
 ) -> PublishMerkleResponse:
     """Batch publish via a Merkle root — N leaves under one transaction.
@@ -866,10 +864,11 @@ async def publish_merkle(
     exact-width record-size estimate (the ``ar://`` URI exists only after
     the upload, but an Arweave transaction id is fixed-width, so the
     estimate is exact), enforces ``max_usd_micros``, uploads the canonical
-    leaves-list under a deterministic idempotency key derived from the
-    leaves-list bytes (a retry of the same batch never pays for its storage
-    twice), refreshes the price lock when the upload outlived it, and
-    publishes. The response carries the exact published record bytes.
+    leaves-list (storage is addressed by content, so a retry of the same batch
+    never pays for its storage twice), refreshes the price lock when the upload
+    outlived it, holds what the storage was charged plus what the publish will
+    charge to the same cap, and publishes. The response carries the exact
+    published record bytes.
 
     ``leaf_alg`` is the advisory claim written into the uploaded leaves-list
     naming how the leaves were computed; omitted when the leaves carry no
@@ -917,20 +916,31 @@ async def publish_merkle(
         supersedes=supersedes_bytes is not None,
         merkle=MerkleShape(alg="rfc9162-sha256", uris=(_arweave_uri_placeholder(),)),
     )
-    quote_request = _QuoteRequest(
+    quote_request = QuoteInput(
         record_bytes=estimate_record_bytes(shape),
         recipient_count=0,
-        file_bytes_total=len(leaves_list_cbor),
+        file_sizes=(len(leaves_list_cbor),),
     )
-    quote = await _post_quote(config, quote_request)
-    _enforce_max_usd_micros(max_usd_micros, quote)
+    quote = await request_quote(config, quote_request)
+    _enforce_max_usd_micros(max_usd_micros, quote=quote, files=[FileToStore(len(leaves_list_cbor))])
 
-    upload_key = _merkle_upload_idempotency_key(leaves_list_cbor)
-    uri = await _upload_blob(config, leaves_list_cbor, upload_key, chunk_bytes)
+    # A leaves-list at or below the resumable threshold goes out in one
+    # request; a larger one is uploaded as a chunked session. No
+    # ``Idempotency-Key`` is sent: storage is addressed by the content's hash,
+    # so the same bytes are stored and charged once however often they are
+    # sent.
+    stored = await upload_resumable(config, source=leaves_list_cbor, chunk_bytes=chunk_bytes)
+    uri = stored["uri"]
 
     # A large upload can outlive the price lock; publish only against a live
-    # one, re-enforcing the cap against the refreshed price.
-    quote = await _refresh_quote_if_stale(config, quote, quote_request, max_usd_micros)
+    # one, and only when storage plus the publish stay under the cap.
+    quote = await _quote_to_publish_with(
+        config,
+        uploaded_under=quote,
+        quote_request=quote_request,
+        max_usd_micros=max_usd_micros,
+        charges=[stored.get("charged_usd_micros")],
+    )
 
     # `rfc9162-sha256` is the only registered tree algorithm string.
     merkle_entry: MerkleCommit = {
@@ -943,7 +953,7 @@ async def publish_merkle(
     if supersedes_bytes is not None:
         record["supersedes"] = supersedes_bytes
     record_bytes = await _encode_record(record, signer)
-    published = await _post_publish(config, record_bytes.hex(), quote["quote_id"], idempotency_key)
+    published = await submit_record(config, record=record_bytes, quote_id=quote["quote_id"])
 
     return {
         "id": published["id"],
@@ -957,16 +967,8 @@ async def publish_merkle(
     }
 
 
-def _merkle_upload_idempotency_key(leaves_list: bytes) -> str:
-    """The deterministic leaves-list upload idempotency key:
-    ``"merkle1-" + sha256(leaves_list_bytes)[:32]``. The leaves-list encoding
-    is canonical, so the same batch always presents the same key and a
-    crash-and-retry can never double-pay its storage upload."""
-    digest = sha256(leaves_list).hex()
-    return _MERKLE_UPLOAD_KEY_PREFIX + digest[:_MERKLE_UPLOAD_KEY_DIGEST_CHARS]
-
-
 __all__ = [
+    "FileToStore",
     "MaxUsdExceededError",
     "PublishContentInput",
     "PublishError",
@@ -978,6 +980,8 @@ __all__ = [
     "SignerCallback",
     "SupportedHashAlg",
     "SupportedKem",
+    "price_after_storing",
+    "price_while_storing",
     "publish_content",
     "publish_merkle",
     "publish_prehashed",

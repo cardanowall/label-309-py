@@ -8,17 +8,25 @@ the record-level COSE authorship signatures handled in `signatures.py`.
 Unlike label-309 extraction, this decode is purely INFORMATIONAL: it is not fed
 back into the structural validator, so it is not subject to the canonical-CBOR
 byte-faithfulness concern that forces `cbor_walker` to slice rather than decode.
-We therefore decode the body + witness-set slices with the permissive CBOR
-decoder. The slices themselves are still byte-faithful — `decode_tx_witnesses`
-verifies each signature against `blake2b256(tx_body)`, which only equals the
-on-chain transaction hash when the body bytes are exactly as produced.
+It slices all the same: only the fields reported here are read, so nothing else a
+transaction holds, however deep or unusual, can hide them. The slices are
+byte-faithful — `decode_tx_witnesses` verifies each signature against
+`blake2b256(tx_body)`, which only equals the on-chain transaction hash when the
+body bytes are exactly as produced.
 """
 
 from __future__ import annotations
 
 import hashlib
 
-from cardanowall._crypto.cbor import decode_cbor_permissive
+from cardanowall._crypto.cbor_walk import (
+    CborHead,
+    ensure_single_item,
+    item_spans,
+    map_entries,
+    read_head,
+    string_payload,
+)
 from cardanowall._crypto.hash import blake2b_256
 from cardanowall._crypto.sig import verify_ed25519
 
@@ -40,6 +48,13 @@ _BODY_KEY_NETWORK_ID = 15
 # (native scripts, bootstrap witnesses, Plutus v1/v2/v3) is counted as a
 # "script/other" witness without being deep-decoded.
 _WITNESS_KEY_VKEY = 0
+_WITNESS_KEY_REDEEMERS = 5
+
+# The CBOR tag that marks an array as a mathematical set.
+_CARDANO_SET_TAG = 258
+
+# The network ids the ledger defines: testnet and mainnet.
+_NETWORK_IDS = (0, 1)
 
 _BLAKE2B_224_DIGEST_LENGTH = 28
 
@@ -48,23 +63,52 @@ def _blake2b_224(data: bytes) -> bytes:
     return hashlib.blake2b(data, digest_size=_BLAKE2B_224_DIGEST_LENGTH).digest()
 
 
-def _as_array(v: object) -> list[object]:
-    # inputs, vkey_witnesses, and required_signers are CBOR sets (tag 258).
-    # The permissive decoder may surface a set as a Python `set`/`frozenset` or
-    # a `list`; normalise both to a list. (A CBOR set decoded by cbor2 surfaces
-    # as a `set` only when the elements are hashable; otherwise it may stay a
-    # list — handle both.)
-    if isinstance(v, (set, frozenset)):
-        return list(v)
-    if isinstance(v, tuple):
-        return list(v)
-    if isinstance(v, list):
-        return v
-    return []
+def _uint_keyed_fields(data: bytes, head: CborHead) -> dict[int, slice]:
+    """The values of a map's unsigned-integer keys."""
+    return {
+        entry.key.argument: entry.value for entry in map_entries(data, head) if entry.key.mt == 0
+    }
 
 
-def _as_map(v: object) -> dict[object, object] | None:
-    return v if isinstance(v, dict) else None
+def _witness_set_fields(witness_set_bytes: bytes) -> dict[int, slice]:
+    """The witness set's fields; none when the bytes are not a CBOR map."""
+    ensure_single_item(witness_set_bytes)
+    head = read_head(witness_set_bytes, 0)
+    return _uint_keyed_fields(witness_set_bytes, head) if head.mt == 5 else {}
+
+
+def _array_elements(data: bytes, span: slice | None) -> list[slice]:
+    """The elements of the array in ``span``, none for any other value."""
+    if span is None:
+        return []
+    head = read_head(data, span.start)
+    return item_spans(data, head) if head.mt == 4 else []
+
+
+def _set_elements(data: bytes, span: slice | None) -> list[slice]:
+    """The elements of the set in ``span``, none for any other value. Since Conway
+    a set may be a tagged array instead of a bare one; both carry the same elements."""
+    if span is None:
+        return []
+    head = read_head(data, span.start)
+    if head.mt == 6 and head.argument == _CARDANO_SET_TAG:
+        return _array_elements(data, slice(head.payload_start, span.stop))
+    return _array_elements(data, span)
+
+
+def _byte_string(data: bytes, span: slice | None) -> bytes | None:
+    """The byte string in ``span``, or ``None`` when another type is there."""
+    if span is None or read_head(data, span.start).mt != 2:
+        return None
+    return string_payload(data, span.start)
+
+
+def _uint(data: bytes, span: slice | None) -> int | None:
+    """The unsigned integer in ``span``, or ``None`` when another type is there."""
+    if span is None:
+        return None
+    head = read_head(data, span.start)
+    return head.argument if head.mt == 0 else None
 
 
 def decode_tx_witnesses(
@@ -74,31 +118,30 @@ def decode_tx_witnesses(
 
     Each Cardano vkey witness is `[vkey(32B), signature(64B)]`; the signed
     message is `blake2b256(tx_body)` (the transaction hash). A witness whose
-    vkey or signature is malformed, or whose signature does not verify, is
-    reported with `signature_valid=False` rather than dropped — the caller
-    surfaces it informationally and never fails the record on it.
+    signature is malformed or does not verify is reported with
+    `signature_valid=False` rather than dropped — the caller surfaces it
+    informationally and never fails the record on it. A witness without a 32-byte
+    vkey names nobody and is left out. Raises ``ValueError`` when the witness set
+    is not one well-formed CBOR item.
     """
-    witness_set = _as_map(decode_cbor_permissive(witness_set_bytes))
-    if witness_set is None:
-        return ()
-    vkey_witnesses = _as_array(witness_set.get(_WITNESS_KEY_VKEY))
+    vkey_witnesses = _witness_set_fields(witness_set_bytes).get(_WITNESS_KEY_VKEY)
     tx_hash = blake2b_256(tx_body_bytes)
 
     out: list[VerifyTxWitness] = []
-    for entry in vkey_witnesses:
-        pair = _as_array(entry)
-        vkey = pair[0] if len(pair) > 0 else None
-        signature = pair[1] if len(pair) > 1 else None
+    for witness in _set_elements(witness_set_bytes, vkey_witnesses):
+        pair = _array_elements(witness_set_bytes, witness)
+        vkey = _byte_string(witness_set_bytes, pair[0]) if len(pair) > 0 else None
+        signature = _byte_string(witness_set_bytes, pair[1]) if len(pair) > 1 else None
         if (
-            not isinstance(vkey, bytes)
+            vkey is None
             or len(vkey) != _ED25519_PUBLIC_KEY_LENGTH
-            or not isinstance(signature, bytes)
+            or signature is None
             or len(signature) != _ED25519_SIGNATURE_LENGTH
         ):
             # A structurally malformed witness still describes an attempted
             # authorisation; surface what we can (when the vkey is a valid
             # pubkey) and mark the signature invalid.
-            if isinstance(vkey, bytes) and len(vkey) == _ED25519_PUBLIC_KEY_LENGTH:
+            if vkey is not None and len(vkey) == _ED25519_PUBLIC_KEY_LENGTH:
                 out.append(
                     VerifyTxWitness(
                         type="vkey",
@@ -126,15 +169,23 @@ def decode_tx_witnesses(
 def _count_script_witnesses(witness_set_bytes: bytes) -> int:
     """Count witness-set entries that are NOT vkey witnesses (native scripts,
     bootstrap witnesses, Plutus v1/v2/v3), summed as a single count."""
-    witness_set = _as_map(decode_cbor_permissive(witness_set_bytes))
-    if witness_set is None:
-        return 0
     count = 0
-    for key, value in witness_set.items():
+    for key, value in _witness_set_fields(witness_set_bytes).items():
         if key == _WITNESS_KEY_VKEY:
             continue
-        count += len(_as_array(value))
+        if key == _WITNESS_KEY_REDEEMERS:
+            count += _count_redeemers(witness_set_bytes, value)
+        else:
+            count += len(_set_elements(witness_set_bytes, value))
     return count
+
+
+def _count_redeemers(witness_set_bytes: bytes, span: slice) -> int:
+    """Redeemers are a map or a plain array, never a tagged set."""
+    head = read_head(witness_set_bytes, span.start)
+    if head.mt == 5:
+        return len(map_entries(witness_set_bytes, head))
+    return len(_array_elements(witness_set_bytes, span))
 
 
 def decode_tx_summary(
@@ -147,17 +198,16 @@ def decode_tx_summary(
     All lovelace amounts are serialised as DECIMAL STRINGS so they survive JSON
     round-trips exactly (Cardano coin values can exceed safe-integer range).
     """
-    body = _as_map(decode_cbor_permissive(tx_body_bytes))
-    if body is None:
+    ensure_single_item(tx_body_bytes)
+    head = read_head(tx_body_bytes, 0)
+    if head.mt != 5:
         raise ValueError("MALFORMED_CBOR: tx body is not a CBOR map")
-
-    inputs = _as_array(body.get(_BODY_KEY_INPUTS))
-    outputs_raw = _as_array(body.get(_BODY_KEY_OUTPUTS))
+    body = _uint_keyed_fields(tx_body_bytes, head)
 
     outputs: list[VerifyTxOutput] = []
     total_output = 0
-    for o in outputs_raw:
-        address_bytes, lovelace = _read_output(o)
+    for output in _array_elements(tx_body_bytes, body.get(_BODY_KEY_OUTPUTS)):
+        address_bytes, lovelace = _read_output(tx_body_bytes, output)
         total_output += lovelace
         outputs.append(
             VerifyTxOutput(
@@ -166,50 +216,51 @@ def decode_tx_summary(
             )
         )
 
-    required_signers = tuple(
-        s.hex() for s in _as_array(body.get(_BODY_KEY_REQUIRED_SIGNERS)) if isinstance(s, bytes)
+    signers = (
+        _byte_string(tx_body_bytes, signer)
+        for signer in _set_elements(tx_body_bytes, body.get(_BODY_KEY_REQUIRED_SIGNERS))
     )
+    required_signers = tuple(signer.hex() for signer in signers if signer is not None)
 
-    invalid_before = body.get(_BODY_KEY_INVALID_BEFORE)
-    invalid_hereafter = body.get(_BODY_KEY_INVALID_HEREAFTER)
-    network_id = body.get(_BODY_KEY_NETWORK_ID)
-
+    network_id = _uint(tx_body_bytes, body.get(_BODY_KEY_NETWORK_ID))
     return VerifyTxSummary(
-        fee_lovelace=str(_to_int(body.get(_BODY_KEY_FEE))),
-        input_count=len(inputs),
+        fee_lovelace=str(_coin(tx_body_bytes, body.get(_BODY_KEY_FEE))),
+        input_count=len(_set_elements(tx_body_bytes, body.get(_BODY_KEY_INPUTS))),
         output_count=len(outputs),
         outputs=tuple(outputs),
         total_output_lovelace=str(total_output),
         script_witness_count=_count_script_witnesses(witness_set_bytes),
-        invalid_before=invalid_before if isinstance(invalid_before, int) else None,
-        invalid_hereafter=invalid_hereafter if isinstance(invalid_hereafter, int) else None,
+        invalid_before=_uint(tx_body_bytes, body.get(_BODY_KEY_INVALID_BEFORE)),
+        invalid_hereafter=_uint(tx_body_bytes, body.get(_BODY_KEY_INVALID_HEREAFTER)),
         required_signer_key_hashes=required_signers if len(required_signers) > 0 else None,
-        network_id=network_id if isinstance(network_id, int) else None,
+        network_id=network_id if network_id in _NETWORK_IDS else None,
     )
 
 
-def _read_output(output: object) -> tuple[bytes, int]:
+def _read_output(data: bytes, output: slice) -> tuple[bytes, int]:
     # A transaction output is EITHER a legacy array `[address, amount]` OR a map
     # `{0: address, 1: amount}` (post-Babbage). `amount` is either a bare coin
     # (uint) or a `[coin, multiasset]` pair — only the coin component matters.
-    if isinstance(output, (list, tuple)):
-        address = output[0] if len(output) > 0 else None
-        amount = output[1] if len(output) > 1 else None
-    elif isinstance(output, dict):
-        address = output.get(0)
-        amount = output.get(1)
+    head = read_head(data, output.start)
+    if head.mt == 4:
+        fields = dict(enumerate(item_spans(data, head)))
+    elif head.mt == 5:
+        fields = _uint_keyed_fields(data, head)
     else:
         raise ValueError("MALFORMED_CBOR: tx output is neither a CBOR array nor a CBOR map")
-    if not isinstance(address, bytes):
+    address = _byte_string(data, fields.get(0))
+    if address is None:
         raise ValueError("MALFORMED_CBOR: tx output address is not a byte string")
-    lovelace = _to_int(amount[0]) if isinstance(amount, (list, tuple)) else _to_int(amount)
-    return address, lovelace
+    amount = fields.get(1)
+    coin_with_assets = _array_elements(data, amount)
+    return address, _coin(data, coin_with_assets[0] if coin_with_assets else amount)
 
 
-def _to_int(v: object) -> int:
-    if isinstance(v, int) and not isinstance(v, bool):
-        return v
-    raise ValueError(f"MALFORMED_CBOR: expected an integer coin value, got {type(v).__name__}")
+def _coin(data: bytes, span: slice | None) -> int:
+    value = _uint(data, span)
+    if value is None:
+        raise ValueError("MALFORMED_CBOR: expected a non-negative integer coin value")
+    return value
 
 
 # -----------------------------------------------------------------------------
@@ -272,7 +323,8 @@ def _bech32_to_words(data: bytes) -> list[int]:
     out: list[int] = []
     maxv = (1 << 5) - 1
     for value in data:
-        acc = (acc << 8) | value
+        # At most four bits are left over from the bytes before.
+        acc = (acc & 0xF) << 8 | value
         bits += 8
         while bits >= 5:
             bits -= 5

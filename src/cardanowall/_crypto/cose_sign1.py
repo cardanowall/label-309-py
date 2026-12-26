@@ -8,6 +8,7 @@ from .cbor import (
     CanonicalCborError,
     CanonicalCborValue,
     decode_canonical_cbor,
+    decode_cbor_any_encoding,
     encode_canonical_cbor,
 )
 from .compare_ct import compare_ct
@@ -74,6 +75,12 @@ def build_sig_structure(
     return encode_canonical_cbor(cast(CanonicalCborValue, value))
 
 
+def _encode_protected_header(header: CoseHeader) -> bytes:
+    # An empty protected header is the zero-length byte string (RFC 9052 §3).
+    _as_cose_header(header, "protected")
+    return encode_canonical_cbor(cast(CanonicalCborValue, header)) if header else b""
+
+
 def encode_cose_sign1(
     *,
     protected_header: CoseHeader,
@@ -81,17 +88,66 @@ def encode_cose_sign1(
     payload: bytes | None,
     signature: bytes,
 ) -> bytes:
-    if len(protected_header) == 0:
-        protected_bytes = b""
-    else:
-        protected_bytes = encode_canonical_cbor(cast(CanonicalCborValue, protected_header))
+    _as_cose_header(unprotected_header, "unprotected")
     arr: list[CanonicalCborValue] = [
-        protected_bytes,
+        _encode_protected_header(protected_header),
         cast(CanonicalCborValue, unprotected_header),
         payload,
         signature,
     ]
     return encode_canonical_cbor(cast(CanonicalCborValue, arr))
+
+
+def _as_cose_header(decoded: object, which: str) -> CoseHeader:
+    # RFC 9052 §3: a header is a map, and a label is an integer or a text string.
+    if not isinstance(decoded, dict):
+        raise CoseVerifyError(CoseVerifyError.MALFORMED_SIG_COSE, f"{which} header must be a map")
+    if not all(isinstance(label, (int, str)) and not isinstance(label, bool) for label in decoded):
+        raise CoseVerifyError(
+            CoseVerifyError.MALFORMED_SIG_COSE,
+            f"a {which} header label must be an integer or a text string",
+        )
+    return cast(CoseHeader, decoded)
+
+
+def detach_cose_sign1(message: bytes) -> bytes:
+    """The same signature with its payload field set to null.
+
+    A CIP-30 ``signData`` result carries the signed bytes in the payload field; a
+    record signature must not. Every other field is kept as the wallet encoded it:
+    the signature covers the protected header byte for byte, so a header written
+    again from its decoded map would no longer verify.
+    """
+    decoded = decode_cose_sign1(message)
+    arr: list[CanonicalCborValue] = [
+        decoded["protected_bytes"],
+        cast(CanonicalCborValue, decoded["unprotected_header"]),
+        None,
+        decoded["signature"],
+    ]
+    return encode_canonical_cbor(cast(CanonicalCborValue, arr))
+
+
+def _decode_protected_header(protected_bytes: bytes) -> CoseHeader:
+    # The signature covers the protected header bytes exactly as published, so any
+    # encoding of the map is read here; the caller keeps the bytes themselves.
+    if len(protected_bytes) == 0:
+        return {}
+    try:
+        decoded = decode_cbor_any_encoding(protected_bytes)
+    except CanonicalCborError as cause:
+        raise CoseVerifyError(
+            CoseVerifyError.MALFORMED_SIG_COSE, "protected header decode failed"
+        ) from cause
+    header = _as_cose_header(decoded, "protected")
+    # An empty protected header is the zero-length byte string (0x40), not a byte
+    # string holding an empty map (0x41 0xA0).
+    if len(header) == 0:
+        raise CoseVerifyError(
+            CoseVerifyError.MALFORMED_SIG_COSE,
+            "empty protected header must encode as 0x40 (zero-length bstr), not as an empty map",
+        )
+    return header
 
 
 def decode_cose_sign1(data: bytes) -> CoseSign1Decoded:
@@ -104,53 +160,15 @@ def decode_cose_sign1(data: bytes) -> CoseSign1Decoded:
     protected_bytes_raw, unprotected_raw, payload_raw, signature_raw = arr
     if not isinstance(protected_bytes_raw, bytes):
         raise CoseVerifyError(CoseVerifyError.MALFORMED_SIG_COSE, "protected_bytes must be bytes")
-    if not isinstance(unprotected_raw, dict):
-        raise CoseVerifyError(CoseVerifyError.MALFORMED_SIG_COSE, "unprotected header must be map")
+    unprotected_header = _as_cose_header(unprotected_raw, "unprotected")
     if payload_raw is not None and not isinstance(payload_raw, bytes):
         raise CoseVerifyError(CoseVerifyError.MALFORMED_SIG_COSE, "payload must be bytes or null")
     if not isinstance(signature_raw, bytes) or len(signature_raw) != 64:
         raise CoseVerifyError(CoseVerifyError.MALFORMED_SIG_COSE, "signature must be 64 bytes")
-    if len(protected_bytes_raw) == 0:
-        protected_header: CoseHeader = {}
-    else:
-        try:
-            decoded_protected = decode_canonical_cbor(protected_bytes_raw)
-        except CanonicalCborError as cause:
-            raise CoseVerifyError(
-                CoseVerifyError.MALFORMED_SIG_COSE, "protected header decode failed"
-            ) from cause
-        if not isinstance(decoded_protected, dict):
-            raise CoseVerifyError(
-                CoseVerifyError.MALFORMED_SIG_COSE, "protected header must decode to map"
-            )
-        # Empty protected header MUST encode as the single byte 0x40 (zero-length bstr),
-        # not 0x41 0xA0 (a 1-byte bstr containing an empty CBOR map). RFC 9052 §3 +
-        # Label 309 canonical-CBOR mandate.
-        if len(decoded_protected) == 0:
-            raise CoseVerifyError(
-                CoseVerifyError.MALFORMED_SIG_COSE,
-                "empty protected header must encode as 0x40 (zero-length bstr), "
-                "not as an empty map",
-            )
-        # Byte-pin: protected_bytes MUST equal the canonical encoding of the decoded map.
-        # Catches non-canonical integer widths (e.g. 0x1801 instead of 0x01 for key=1),
-        # non-canonical map key ordering, and other CDE violations that cbor2's permissive
-        # decoder accepts. TS parity: cbor2's `cdeDecodeOptions` enforces this at the
-        # decoder layer; Python's cbor2 lib does not, so we re-encode and compare here.
-        # Empty-map encoded as 0xA0 (1-byte bstr wrapper 0x41A0) is also caught by this
-        # check since canonical empty-map protected header MUST be 0x40 (zero-length bstr,
-        # handled by the len==0 branch above).
-        canonical_bytes = encode_canonical_cbor(cast(CanonicalCborValue, decoded_protected))
-        if not compare_ct(canonical_bytes, protected_bytes_raw):
-            raise CoseVerifyError(
-                CoseVerifyError.MALFORMED_SIG_COSE,
-                "protected header bytes are not canonical CBOR",
-            )
-        protected_header = cast(CoseHeader, decoded_protected)
     return CoseSign1Decoded(
-        protected_header=protected_header,
+        protected_header=_decode_protected_header(protected_bytes_raw),
         protected_bytes=protected_bytes_raw,
-        unprotected_header=cast(CoseHeader, unprotected_raw),
+        unprotected_header=unprotected_header,
         payload=payload_raw,
         signature=signature_raw,
     )
@@ -165,13 +183,9 @@ def cose_sign1_build(
     signer_secret_key: bytes,
     detached: bool = True,
 ) -> bytes:
-    if len(protected_header) == 0:
-        protected_bytes = b""
-    else:
-        protected_bytes = encode_canonical_cbor(cast(CanonicalCborValue, protected_header))
     sig_structure_bytes = build_sig_structure(
         context="Signature1",
-        body_protected_bytes=protected_bytes,
+        body_protected_bytes=_encode_protected_header(protected_header),
         external_aad=external_aad,
         payload=payload,
     )
@@ -253,19 +267,31 @@ def cose_sign1_verify(
 
 # Label 309 v1 specialisation of Sig_structure:
 #   to_sign       = utf8("cardano-poe-record-sig-v1") || canonical_cbor(record_body_minus_sigs)
-#   Sig_structure = [ "Signature1", body_protected, h'' (empty), to_sign ]
+#   Sig_structure = [ "Signature1", body_protected, h'' (empty), payload ]
+#   payload       = to_sign, or Blake2b-224(to_sign) in the hashed form
+# The hashed form is the CIP-8 one, announced by `"hashed": true` in the
+# unprotected header; the digest covers the whole of to_sign, domain prefix
+# included. Signing and verifying both build the structure here, so a signature
+# made for one form of the header is checked under the same form.
 def build_label309_sig_structure(
     *,
     body_protected_bytes: bytes,
     record_body_cbor: bytes,
+    hashed: bool = False,
 ) -> bytes:
     to_sign = CARDANO_POE_SIG_DOMAIN_PREFIX + record_body_cbor
     return build_sig_structure(
         context="Signature1",
         body_protected_bytes=body_protected_bytes,
         external_aad=b"",
-        payload=to_sign,
+        payload=hashlib.blake2b(to_sign, digest_size=28).digest() if hashed else to_sign,
     )
+
+
+# Whether a COSE_Sign1 announces the hashed form: the text key "hashed" with
+# the boolean true in its unprotected header. Anything else is the plain form.
+def _announces_hashed_form(unprotected_header: CoseHeader) -> bool:
+    return unprotected_header.get("hashed") is True
 
 
 class CoseSign1BuildError(Exception):
@@ -281,6 +307,9 @@ class CoseSign1BuildError(Exception):
 # `signer_secret_key` (seed-based test/SDK path) or `signer`
 # (injected closure for session-memory zero-leak composer use). The 25-byte
 # UTF-8 domain prefix is prepended internally — callers MUST NOT pre-concatenate.
+# The structure that is signed has the form the unprotected header announces
+# (plain, or hashed under `"hashed": True`), which is the form the verifier
+# checks, so what this builds always verifies.
 def cose_sign1_label309_build(
     *,
     protected_header: CoseHeader,
@@ -299,13 +328,12 @@ def cose_sign1_label309_build(
             CoseSign1BuildError.SIGNER_AND_SEED_BOTH_PROVIDED,
             "cose_sign1_label309_build accepts signer_secret_key XOR signer (not both)",
         )
-    if len(protected_header) == 0:
-        protected_bytes = b""
-    else:
-        protected_bytes = encode_canonical_cbor(cast(CanonicalCborValue, protected_header))
+    # Checked before the signer runs, which may ask a person to approve.
+    _as_cose_header(unprotected_header, "unprotected")
     sig_structure_bytes = build_label309_sig_structure(
-        body_protected_bytes=protected_bytes,
+        body_protected_bytes=_encode_protected_header(protected_header),
         record_body_cbor=record_body_cbor,
+        hashed=_announces_hashed_form(unprotected_header),
     )
     if signer is not None:
         signature = signer(sig_structure_bytes)
@@ -390,26 +418,14 @@ def cose_sign1_label309_verify(
                 message="errors.cose.kid_mismatch",
             ),
         )
-    # CIP-8 `hashed = true` mode. When the unprotected header carries
-    # `"hashed": True`, both producer and verifier substitute
-    # `Sig_structure[3]` with the 28-byte Blake2b-224 digest of the FULL
-    # `to_sign` payload (prefix + record body). When absent or False, the
-    # standard non-hashed path applies unchanged.
-    hashed_flag = decoded["unprotected_header"].get("hashed")
-    if hashed_flag is True:
-        to_sign = CARDANO_POE_SIG_DOMAIN_PREFIX + detached_record_body_cbor
-        hashed_payload = hashlib.blake2b(to_sign, digest_size=28).digest()
-        sig_structure_bytes = build_sig_structure(
-            context="Signature1",
-            body_protected_bytes=decoded["protected_bytes"],
-            external_aad=b"",
-            payload=hashed_payload,
-        )
-    else:
-        sig_structure_bytes = build_label309_sig_structure(
-            body_protected_bytes=decoded["protected_bytes"],
-            record_body_cbor=detached_record_body_cbor,
-        )
+    # CIP-8 `hashed = true` mode (the wallet-signed path-2 variant): the
+    # signature is over the structure whose payload is the 28-byte digest of the
+    # full `to_sign`, domain prefix included.
+    sig_structure_bytes = build_label309_sig_structure(
+        body_protected_bytes=decoded["protected_bytes"],
+        record_body_cbor=detached_record_body_cbor,
+        hashed=_announces_hashed_form(decoded["unprotected_header"]),
+    )
     valid = verify_ed25519(signer_key, sig_structure_bytes, decoded["signature"])
     if not valid:
         return CoseVerifyFailure(

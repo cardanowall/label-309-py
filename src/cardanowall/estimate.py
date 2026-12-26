@@ -30,9 +30,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 from cardanowall._crypto.sealed_poe import (
-    _ARGON2_M_MIN,
-    _ARGON2_P_MIN,
-    _ARGON2_T_MIN,
+    PASSPHRASE_ARGON2_M_MIN,
+    PASSPHRASE_ARGON2_P_MIN,
+    PASSPHRASE_ARGON2_T_MIN,
     PASSPHRASE_SALT_MIN_BYTES,
 )
 
@@ -296,9 +296,9 @@ def _envelope_bytes(enc: EncShape) -> int:
     # parameter integers (`m`'s floor already charges the full 4-byte-extension
     # uint width, covering every wire-range `m`).
     params = _container_header(3)
-    params += _str_bytes(_PARAM_NAME_KEY) + _uint_bytes(_ARGON2_M_MIN)
-    params += _str_bytes(_PARAM_NAME_KEY) + _uint_bytes(_ARGON2_T_MIN)
-    params += _str_bytes(_PARAM_NAME_KEY) + _uint_bytes(_ARGON2_P_MIN)
+    params += _str_bytes(_PARAM_NAME_KEY) + _uint_bytes(PASSPHRASE_ARGON2_M_MIN)
+    params += _str_bytes(_PARAM_NAME_KEY) + _uint_bytes(PASSPHRASE_ARGON2_T_MIN)
+    params += _str_bytes(_PARAM_NAME_KEY) + _uint_bytes(PASSPHRASE_ARGON2_P_MIN)
     block = _container_header(3)
     block += _str_bytes(_ALG_KEY) + _str_bytes(_PASSPHRASE_ALG_ID_BYTES)
     block += _str_bytes(_SALT_KEY) + _str_bytes(PASSPHRASE_SALT_MIN_BYTES)

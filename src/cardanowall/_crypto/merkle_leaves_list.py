@@ -26,6 +26,16 @@ LEAVES_LIST_FORMAT_V1: Final[str] = "cardano-poe-merkle-leaves-v1"
 DEFAULT_TREE_ALG: Final[str] = "rfc9162-sha256"
 
 _LEAF_LENGTH: Final[int] = 32
+_MAX_LEAF_COUNT: Final[int] = 0xFFFF_FFFF
+# What one leaf takes in the document: a two-byte head and the digest.
+_ENCODED_LEAF_LENGTH: Final[int] = 34
+# The items a document may hold beside its leaves; the keys and fields are 13.
+_ITEMS_BESIDE_LEAVES: Final[int] = 65_536
+
+# The document is a closed map: these keys and no others.
+_KEYS: Final[frozenset[str]] = frozenset(
+    {"format", "tree_alg", "root", "leaves", "leaf_count", "leaf_alg"}
+)
 
 
 class MerkleLeavesListError(Exception):
@@ -81,8 +91,18 @@ def encode_leaves_list(
         "leaf_count": len(leaves),
     }
     if leaf_alg is not None:
+        if not isinstance(leaf_alg, str):
+            raise MerkleLeavesListError(
+                "SCHEMA_MERKLE_LEAVES_MALFORMED", "`leaf_alg` must be a string when present"
+            )
         obj["leaf_alg"] = leaf_alg
-    return encode_canonical_cbor(cast(CanonicalCborValue, obj))
+    try:
+        return encode_canonical_cbor(cast(CanonicalCborValue, obj))
+    except CanonicalCborError as cause:
+        # Only `leaf_alg` is free text; the other fields were checked above.
+        raise MerkleLeavesListError(
+            "SCHEMA_MERKLE_LEAVES_MALFORMED", f"`leaf_alg` cannot be encoded: {cause}"
+        ) from cause
 
 
 def decode_leaves_list(blob: bytes) -> dict[str, Any]:
@@ -93,7 +113,11 @@ def decode_leaves_list(blob: bytes) -> dict[str, Any]:
     any structural or schema violation.
     """
     try:
-        decoded = decode_canonical_cbor(blob)
+        # The document comes from a gateway, and one of nothing but one-byte items
+        # would take gigabytes once decoded.
+        decoded = decode_canonical_cbor(
+            blob, max_items=_ITEMS_BESIDE_LEAVES + len(blob) // _ENCODED_LEAF_LENGTH
+        )
     except CanonicalCborError as e:
         raise MerkleLeavesListError(
             "SCHEMA_MERKLE_LEAVES_MALFORMED", f"CBOR decode failed: {e}"
@@ -104,6 +128,8 @@ def decode_leaves_list(blob: bytes) -> dict[str, Any]:
             "SCHEMA_MERKLE_LEAVES_MALFORMED", "top-level must be a CBOR map"
         )
 
+    # The format comes first: under a format this reader does not implement, no
+    # other rule of this one applies.
     fmt = decoded.get("format")
     if not isinstance(fmt, str):
         raise MerkleLeavesListError(
@@ -114,6 +140,12 @@ def decode_leaves_list(blob: bytes) -> dict[str, Any]:
             "SCHEMA_MERKLE_LEAVES_FORMAT_UNSUPPORTED",
             f"unsupported leaves-list format: {fmt!r}",
         )
+
+    for key in decoded:
+        if key not in _KEYS:
+            raise MerkleLeavesListError(
+                "SCHEMA_MERKLE_LEAVES_MALFORMED", f"unknown leaves-list key: {key!r}"
+            )
 
     tree_alg = decoded.get("tree_alg")
     if not isinstance(tree_alg, str):
@@ -148,10 +180,14 @@ def decode_leaves_list(blob: bytes) -> dict[str, Any]:
         leaves.append(bytes(leaf))
 
     leaf_count = decoded.get("leaf_count")
-    if not isinstance(leaf_count, int) or isinstance(leaf_count, bool) or leaf_count < 0:
+    if (
+        not isinstance(leaf_count, int)
+        or isinstance(leaf_count, bool)
+        or not 1 <= leaf_count <= _MAX_LEAF_COUNT
+    ):
         raise MerkleLeavesListError(
             "SCHEMA_MERKLE_LEAVES_MALFORMED",
-            "`leaf_count` must be a non-negative integer",
+            f"`leaf_count` must be an integer in 1..{_MAX_LEAF_COUNT}",
         )
     if leaf_count != len(leaves):
         raise MerkleLeavesListError(
@@ -160,7 +196,7 @@ def decode_leaves_list(blob: bytes) -> dict[str, Any]:
         )
 
     leaf_alg = decoded.get("leaf_alg")
-    if leaf_alg is not None and not isinstance(leaf_alg, str):
+    if "leaf_alg" in decoded and not isinstance(leaf_alg, str):
         raise MerkleLeavesListError(
             "SCHEMA_MERKLE_LEAVES_MALFORMED",
             "`leaf_alg` (if present) must be a text string",

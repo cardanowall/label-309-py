@@ -121,16 +121,25 @@ def _load_fixture() -> dict[str, Any]:
     return cast("dict[str, Any]", json.loads(_FIXTURE_PATH.read_text(encoding="utf-8")))
 
 
+def _declared_extensions(fixture: dict[str, Any]) -> frozenset[str]:
+    """The record lists a critical extension, so its publisher declares it."""
+    return frozenset(fixture["validator_options"]["supportedCriticalExtensions"])
+
+
 def test_encode_poe_record_matches_frozen_cbor_hex() -> None:
     fixture = _load_fixture()
     record = _build_record(fixture["record"])
-    assert encode_poe_record(record).hex() == fixture["cbor_hex"]
+    encoded = encode_poe_record(record, supported_critical_extensions=_declared_extensions(fixture))
+    assert encoded.hex() == fixture["cbor_hex"]
 
 
 def test_encode_record_body_for_signing_matches_frozen_body_cbor_hex() -> None:
     fixture = _load_fixture()
     record = _build_record(fixture["record"])
-    assert encode_record_body_for_signing(record).hex() == fixture["body_cbor_hex"]
+    body = encode_record_body_for_signing(
+        record, supported_critical_extensions=_declared_extensions(fixture)
+    )
+    assert body.hex() == fixture["body_cbor_hex"]
 
 
 def test_frozen_bytes_validate_under_the_fixture_validator_options() -> None:

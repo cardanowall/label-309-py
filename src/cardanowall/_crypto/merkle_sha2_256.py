@@ -37,18 +37,26 @@ class MerkleError(ValueError):
     """
 
 
+def _is_tree_size(tree_size: object) -> bool:
+    return (
+        isinstance(tree_size, int)
+        and not isinstance(tree_size, bool)
+        and 1 <= tree_size <= _MAX_TREE_SIZE
+    )
+
+
+def _is_leaf_index(index: object, tree_size: int) -> bool:
+    return isinstance(index, int) and not isinstance(index, bool) and 0 <= index < tree_size
+
+
 def _validate_tree_range(index: int, tree_size: int, fn_name: str) -> None:
-    # Reject an out-of-range (index, tree_size) pair as a structural error. The
-    # parity twins in the TypeScript and Rust SDKs mirror this guard so a forged
-    # oversized tree_size is refused identically across all implementations.
-    if (
-        not isinstance(tree_size, int)
-        or isinstance(tree_size, bool)
-        or tree_size < 1
-        or tree_size > _MAX_TREE_SIZE
-    ):
+    # The proof builder is handed a tree it holds in memory, so an index
+    # outside that tree is a caller mistake and is raised. The verifier answers
+    # the same question with False: it judges numbers it was given by someone
+    # else.
+    if not _is_tree_size(tree_size):
         raise MerkleError(f"{fn_name}: tree_size {tree_size!r} out of range [1, {_MAX_TREE_SIZE}]")
-    if not isinstance(index, int) or isinstance(index, bool) or index < 0 or index >= tree_size:
+    if not _is_leaf_index(index, tree_size):
         raise MerkleError(f"{fn_name}: index {index!r} out of range [0, {tree_size})")
 
 
@@ -137,16 +145,15 @@ def merkle_sha2_256_verify_inclusion(
     """Verify an inclusion proof.
 
     Iterative RFC 9162 §2.1.3.2 fold. Returns True iff the proof reconstructs
-    a hash byte-equal to `root` (constant-time compared). A byte-shape problem
-    (wrong-length leaf/root/sibling) returns False — that is genuine non-
-    verification. An out-of-range (index, tree_size) pair is a structural error,
-    not a "does not verify" verdict: the fold's shift arithmetic is undefined
-    outside the safe domain, so we raise rather than return a (potentially
-    forged) Boolean.
+    a hash byte-equal to `root` (constant-time compared). Everything else is
+    False and nothing is raised: a wrong-length leaf, root or sibling, and an
+    (index, tree_size) pair outside the safe domain alike.
     """
-    # Out-of-range (index, tree_size) is rejected up front (raises).
-    _validate_tree_range(index, tree_size, "merkle_sha2_256_verify_inclusion")
-    # Byte-shape checks (Boolean predicate, never raise).
+    # The fold's shift arithmetic is only exact inside the safe domain, so the
+    # range is settled before the first hash: outside it the answer is False,
+    # never a fold over numbers the tree cannot have.
+    if not _is_tree_size(tree_size) or not _is_leaf_index(index, tree_size):
+        return False
     if not isinstance(leaf, (bytes, bytearray)) or len(leaf) != _DIGEST_LENGTH:
         return False
     if not isinstance(root, (bytes, bytearray)) or len(root) != _DIGEST_LENGTH:

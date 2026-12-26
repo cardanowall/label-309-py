@@ -1,7 +1,7 @@
 {
   "version": 1,
   "primitive": "seed-recipients",
-  "source": "recipientsFromSeed: bech32 age (X25519) + age1pqc (X-Wing). Cross-language KAT shared with sdk-py.",
+  "source": "recipientsFromSeed: bech32 age (X25519) + age1pqc (X-Wing). Cross-language known-answer vector.",
   "vectors": [
     {
       "name": "seed-zero",

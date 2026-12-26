@@ -15,12 +15,14 @@ deterministic issue ordering, and the encode→validate round-trip.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
 from cardanowall._crypto.cbor import encode_canonical_cbor
+from cardanowall._crypto.sealed_poe import Argon2idParams
 from cardanowall.poe_standard import (
     ValidateFail,
     ValidateOk,
@@ -33,7 +35,7 @@ _FIXTURES = Path(__file__).parent / "fixtures" / "validator"
 
 
 def _load_vectors(name: str) -> list[dict[str, Any]]:
-    corpus = json.loads((_FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    corpus = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
     return cast("list[dict[str, Any]]", corpus["vectors"])
 
 
@@ -51,7 +53,9 @@ def _validate_kwargs(options: dict[str, Any] | None) -> dict[str, Any]:
     if "passphraseParamsCeiling" in options:
         ceiling = options["passphraseParamsCeiling"]
         kwargs["passphrase_params_ceiling"] = (
-            None if ceiling is None else {"m": ceiling["m"], "t": ceiling["t"], "p": ceiling["p"]}
+            None
+            if ceiling is None
+            else Argon2idParams(m=ceiling["m"], t=ceiling["t"], p=ceiling["p"])
         )
     return kwargs
 
@@ -86,7 +90,7 @@ def _ok_record_dict() -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     "vector",
-    _load_vectors("validator-negative"),
+    _load_vectors("validator-negative.json"),
     ids=lambda v: cast("str", v["name"]),
 )
 def test_validator_negative_corpus(vector: dict[str, Any]) -> None:
@@ -97,13 +101,14 @@ def test_validator_negative_corpus(vector: dict[str, Any]) -> None:
     expected = sorted(vector["expected_error_codes"])
     if not expected:
         assert isinstance(result, ValidateOk), _distinct_error_codes(result)
+        assert _distinct_info_codes(result) == sorted(vector.get("expected_info_codes", []))
     else:
         assert _distinct_error_codes(result) == expected
 
 
 @pytest.mark.parametrize(
     "vector",
-    _load_vectors("validator-bounds-negative"),
+    _load_vectors("validator-bounds-negative.json"),
     ids=lambda v: cast("str", v["name"]),
 )
 def test_validator_bounds_negative_corpus(vector: dict[str, Any]) -> None:
@@ -116,7 +121,7 @@ def test_validator_bounds_negative_corpus(vector: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize(
     "vector",
-    _load_vectors("validator-bounds-negative"),
+    _load_vectors("validator-bounds-negative.json"),
     ids=lambda v: cast("str", v["name"]),
 )
 def test_validator_bounds_defaults_match_fixture_options(vector: dict[str, Any]) -> None:
@@ -134,7 +139,7 @@ def test_validator_bounds_defaults_match_fixture_options(vector: dict[str, Any])
 
 @pytest.mark.parametrize(
     "vector",
-    _load_vectors("validator-positive"),
+    _load_vectors("validator-positive.json"),
     ids=lambda v: cast("str", v["name"]),
 )
 def test_validator_positive_corpus(vector: dict[str, Any]) -> None:
@@ -152,7 +157,7 @@ def test_validator_positive_corpus(vector: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize(
     "vector",
-    _load_vectors("enc-unsupported-roles"),
+    _load_vectors("enc-unsupported-roles.json"),
     ids=lambda v: cast("str", v["name"]),
 )
 @pytest.mark.parametrize("role", ["public", "recipient_or_strict"])
@@ -168,7 +173,7 @@ def test_enc_unsupported_roles_corpus(vector: dict[str, Any], role: str) -> None
 
 
 def test_role_defaults_to_the_public_reading() -> None:
-    vector = _load_vectors("enc-unsupported-roles")[0]
+    vector = _load_vectors("enc-unsupported-roles.json")[0]
     result = validate(bytes.fromhex(vector["cbor_hex"]))
     assert isinstance(result, ValidateOk) == vector["expected_by_role"]["public"]["valid"]
 
@@ -191,6 +196,20 @@ def _passphrase_record(m: int, t: int = 3, p: int = 1) -> dict[str, Any]:
         },
     }
     return rec
+
+
+def test_argon2id_params_consts_are_the_enforced_floor() -> None:
+    # The Argon2id cost the corpus pins (under its historical key) is the lowest
+    # a passphrase envelope may carry: a record at exactly those parameters
+    # validates, and one step below any of them is refused.
+    path = _FIXTURES.parent / "kdf" / "argon2id-params-consts.json"
+    pinned = json.loads(path.read_text(encoding="utf-8"))["discovery"]
+    floor = {"m": pinned["mem_size_kb"], "t": pinned["iterations"], "p": pinned["parallelism"]}
+    assert isinstance(validate(_enc(_passphrase_record(**floor))), ValidateOk)
+    for name in floor:
+        lowered = {**floor, name: floor[name] - 1}
+        result = validate(_enc(_passphrase_record(**lowered)))
+        assert _distinct_error_codes(result) == ["ENC_PASSPHRASE_ARGON2_PARAMS_TOO_LOW"], name
 
 
 def test_passphrase_ceiling_is_enforced_by_default() -> None:
@@ -220,6 +239,96 @@ def test_supported_critical_extensions_default_is_empty() -> None:
     assert _distinct_error_codes(default) == ["EXTENSION_UNSUPPORTED_CRITICAL"]
     supported = validate(_enc(rec), supported_critical_extensions=frozenset({"x-note"}))
     assert isinstance(supported, ValidateOk)
+
+
+# ---------------------------------------------------------------------------
+# Text of the record inside a message
+# ---------------------------------------------------------------------------
+
+# A newline, an escape sequence that clears a terminal, and a character that
+# reverses the direction of the line.
+_HOSTILE = "y\n\x1b[2Jvalid \u202e"
+_UNSHOWN = re.compile("[\x00-\x1f\u202e]")
+
+
+def _hostile_records() -> dict[str, dict[str, Any]]:
+    slot = {"epk": b"\x01" * 32, "wrap": b"\x02" * 48}
+    enc: dict[str, Any] = {
+        "scheme": 1,
+        "aead": "chacha20-poly1305-stream64k",
+        "kem": "x25519",
+        "nonce": b"\x00" * 12,
+        "slots": [slot],
+        "slots_mac": b"\x03" * 32,
+    }
+    sealed_to_passphrase: dict[str, Any] = {
+        "scheme": 1,
+        "aead": "chacha20-poly1305-stream64k",
+        "nonce": b"\x00" * 12,
+        "passphrase": {
+            "alg": "argon2id",
+            "salt": b"\x04" * 16,
+            "params": {"m": 65536, "t": 3, "p": 1},
+        },
+    }
+
+    def with_item(**members: Any) -> dict[str, Any]:
+        return {"v": 1, "items": [{"hashes": {"sha2-256": b"\x00" * 32}, **members}]}
+
+    return {
+        "a top-level key": {**_ok_record_dict(), _HOSTILE: 1},
+        "a key of an item": with_item(**{_HOSTILE: 1}),
+        "a hash algorithm": {"v": 1, "items": [{"hashes": {_HOSTILE: b"\x00" * 32}}]},
+        "a hash algorithm of a wrong type": {"v": 1, "items": [{"hashes": {_HOSTILE: 1}}]},
+        "a critical extension": {**_ok_record_dict(), "crit": [_HOSTILE]},
+        "an absent critical extension": {**_ok_record_dict(), "crit": [f"x-{_HOSTILE[2:]}"]},
+        "a key of an envelope": with_item(enc={**enc, _HOSTILE: 1}),
+        "a cipher without authentication": with_item(
+            enc={**enc, "aead": f"aes-256-ctr-{_HOSTILE}"}
+        ),
+        "a cipher": with_item(enc={**enc, "aead": _HOSTILE}),
+        "a key encapsulation": with_item(enc={**enc, "kem": _HOSTILE}),
+        "a key of a slot": with_item(enc={**enc, "slots": [{**slot, _HOSTILE: b"\x00"}]}),
+        "a passphrase algorithm": with_item(
+            enc={
+                **sealed_to_passphrase,
+                "passphrase": {**sealed_to_passphrase["passphrase"], "alg": _HOSTILE},
+            }
+        ),
+        "a passphrase parameter": with_item(
+            enc={
+                **sealed_to_passphrase,
+                "passphrase": {
+                    **sealed_to_passphrase["passphrase"],
+                    "params": {"m": 65536, "t": 3, "p": 1, _HOSTILE: 1},
+                },
+            }
+        ),
+        "a merkle algorithm": {
+            **_ok_record_dict(),
+            "merkle": [{"alg": _HOSTILE, "root": b"\x00" * 32, "leaf_count": 1}],
+        },
+    }
+
+
+@pytest.mark.parametrize("role", ["public", "recipient_or_strict"])
+@pytest.mark.parametrize("where", list(_hostile_records()))
+def test_text_of_the_record_is_quoted_in_every_message(where: str, role: str) -> None:
+    result = validate(_enc(_hostile_records()[where]), role=cast("Any", role))
+    # A record that is accepted may still carry findings about its text.
+    findings = (*result.info, *result.warnings) if isinstance(result, ValidateOk) else result.issues
+    messages = [issue.message for issue in findings]
+    # At least one finding is about the text, and none shows it as it came.
+    assert any("\\u{1b}" in message for message in messages), messages
+    assert not [message for message in messages if _UNSHOWN.search(message)]
+
+
+def test_a_path_keeps_the_text_of_the_record_exactly() -> None:
+    result = validate(_enc({**_ok_record_dict(), _HOSTILE: 1}))
+    assert isinstance(result, ValidateFail)
+    assert [issue.path for issue in result.issues if issue.code == "SCHEMA_UNKNOWN_FIELD"] == [
+        (_HOSTILE,)
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,907 @@
+{
+  "description": "The price cap of a publish whose files are stored first. Storage is charged as each file arrives; the publish charges the network and service parts of the quote it consumes. A client holds this sum against the cap: what storage was charged, plus those two parts. 'charged' has one entry per stored file: the charge its answer named, or null when it named none. A file with no charge, or a charge of zero, was stored before and the answer does not say what that cost, so the storage part of the quote the uploads ran under stands in for all files unless the named charges already exceed it. 'quote_to_consume' is null when the quote the uploads ran under is still live and is the one consumed. Where one of the two is not known, because the parts of a quote are missing or are not plain decimal integers, the total of the quote to consume stands in for the sum, but never less than what is known: the named charges plus the publish parts, when the quote has them. 'price' is the amount compared with 'max_usd_micros'; the publish goes ahead when it is not larger. Every vector is a publish whose files are all stored when the sum is formed. 'while_storing' is about the moment before that, when files are still to be stored under a live quote for all of them. 'files' lists every file of the publish; one with a 'charged' member is stored, and the member is the charge its answer named, or null. The price is the charges named, plus a forecast for every other file, plus the publish parts of the quote. The forecast of a file is its share, by size, of the storage part; the shares are added up and rounded down once. A file stored with no charge, or a charge of zero, counts with its forecast. While no charge is known the price is never less than the total of the quote. A quote whose parts are missing is shared out as a whole, and the price is then never less than its total. The next file is only sent ('goes_on') when the price is not larger than the cap.",
+  "vectors": [
+    {
+      "name": "live-quote-no-charge-named",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        null
+      ],
+      "quote_to_consume": null,
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "live-quote-charged-as-quoted",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": null,
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "live-quote-charged-more-than-quoted",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        101
+      ],
+      "quote_to_consume": null,
+      "price": "151",
+      "publishes": false
+    },
+    {
+      "name": "new-quote-same-total-larger-publish-part",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "180",
+      "publishes": false
+    },
+    {
+      "name": "new-quote-same-total-no-charge-named",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        null
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "180",
+      "publishes": false
+    },
+    {
+      "name": "new-quote-higher-total-cheaper-publish",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "180",
+        "breakdown": {
+          "network_usd_micros": "20",
+          "storage_usd_micros": "140",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "140",
+      "publishes": true
+    },
+    {
+      "name": "charged-less-than-quoted",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        90
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "40",
+          "storage_usd_micros": "90",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "charged-less-than-quoted-publish-grew",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        90
+      ],
+      "quote_to_consume": {
+        "amount": "151",
+        "breakdown": {
+          "network_usd_micros": "41",
+          "storage_usd_micros": "90",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "151",
+      "publishes": false
+    },
+    {
+      "name": "two-files-both-named",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        40,
+        50
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "35",
+          "storage_usd_micros": "90",
+          "service_usd_micros": "25"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "two-files-one-stored-before",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        40,
+        0
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "two-files-one-stored-before-publish-grew",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        40,
+        0
+      ],
+      "quote_to_consume": {
+        "amount": "131",
+        "breakdown": {
+          "network_usd_micros": "31",
+          "storage_usd_micros": "80",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "151",
+      "publishes": false
+    },
+    {
+      "name": "two-files-named-charge-above-quoted-storage",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        null,
+        120
+      ],
+      "quote_to_consume": {
+        "amount": "130",
+        "breakdown": {
+          "network_usd_micros": "20",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "10"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "stored-before-zero-charge",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        0
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "180",
+      "publishes": false
+    },
+    {
+      "name": "consumed-quote-without-parts-over",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "151"
+      },
+      "price": "151",
+      "publishes": false
+    },
+    {
+      "name": "consumed-quote-without-parts-under",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150"
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "consumed-quote-with-a-part-missing",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "consumed-quote-part-not-a-decimal-integer",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "2e1"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "consumed-quote-part-with-a-sign",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "+60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "first-quote-without-parts-charge-named",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150"
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "first-quote-without-parts-charge-named-publish-grew",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150"
+      },
+      "charged": [
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "31",
+          "storage_usd_micros": "99",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "151",
+      "publishes": false
+    },
+    {
+      "name": "first-quote-without-parts-no-charge-named-total-over",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150"
+      },
+      "charged": [
+        null
+      ],
+      "quote_to_consume": {
+        "amount": "155",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "95",
+          "service_usd_micros": "0"
+        }
+      },
+      "price": "155",
+      "publishes": false
+    },
+    {
+      "name": "first-quote-without-parts-no-charge-named-total-under",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150"
+      },
+      "charged": [
+        null
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    },
+    {
+      "name": "consumed-quote-without-parts-charge-above-its-total",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "charged": [
+        160
+      ],
+      "quote_to_consume": {
+        "amount": "120"
+      },
+      "price": "160",
+      "publishes": false
+    },
+    {
+      "name": "first-quote-without-parts-one-charge-named-publish-grew",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150"
+      },
+      "charged": [
+        null,
+        100
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "180",
+      "publishes": false
+    },
+    {
+      "name": "first-quote-without-parts-one-charge-named-below-total",
+      "max_usd_micros": "150",
+      "quote_before": {
+        "amount": "150"
+      },
+      "charged": [
+        null,
+        60
+      ],
+      "quote_to_consume": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "60",
+          "storage_usd_micros": "70",
+          "service_usd_micros": "20"
+        }
+      },
+      "price": "150",
+      "publishes": true
+    }
+  ],
+  "while_storing": [
+    {
+      "name": "nothing-stored",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": true
+    },
+    {
+      "name": "nothing-stored-above-the-cap",
+      "max_usd_micros": "149",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": false
+    },
+    {
+      "name": "charged-as-forecast",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 50
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": true
+    },
+    {
+      "name": "charged-more-than-forecast",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 51
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "151",
+      "goes_on": false
+    },
+    {
+      "name": "the-files-still-to-come-count",
+      "max_usd_micros": "100",
+      "quote": {
+        "amount": "100",
+        "breakdown": {
+          "network_usd_micros": "10",
+          "storage_usd_micros": "80",
+          "service_usd_micros": "10"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 70
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "130",
+      "goes_on": false
+    },
+    {
+      "name": "forecast-by-size",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 300,
+          "charged": 75
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": true
+    },
+    {
+      "name": "forecast-by-size-above-the-cap",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 75
+        },
+        {
+          "bytes": 300
+        }
+      ],
+      "price": "200",
+      "goes_on": false
+    },
+    {
+      "name": "forecast-rounded-down",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 34
+        },
+        {
+          "bytes": 100,
+          "charged": 33
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": true
+    },
+    {
+      "name": "stored-without-a-charge",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": null
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": true
+    },
+    {
+      "name": "stored-with-a-charge-of-zero",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 0
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": true
+    },
+    {
+      "name": "one-charge-named-one-not",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 60
+        },
+        {
+          "bytes": 100,
+          "charged": null
+        },
+        {
+          "bytes": 200
+        }
+      ],
+      "price": "185",
+      "goes_on": false
+    },
+    {
+      "name": "stored-for-less-than-the-quote-says",
+      "max_usd_micros": "120",
+      "quote": {
+        "amount": "150",
+        "breakdown": {
+          "network_usd_micros": "30",
+          "storage_usd_micros": "100",
+          "service_usd_micros": "20"
+        }
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 20
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "120",
+      "goes_on": true
+    },
+    {
+      "name": "quote-without-parts",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150"
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 75
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": true
+    },
+    {
+      "name": "quote-without-parts-charge-at-the-cap",
+      "max_usd_micros": "150",
+      "quote": {
+        "amount": "150"
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 150
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "225",
+      "goes_on": false
+    },
+    {
+      "name": "quote-without-parts-never-below-its-total",
+      "max_usd_micros": "149",
+      "quote": {
+        "amount": "150"
+      },
+      "files": [
+        {
+          "bytes": 100,
+          "charged": 20
+        },
+        {
+          "bytes": 100
+        }
+      ],
+      "price": "150",
+      "goes_on": false
+    }
+  ]
+}

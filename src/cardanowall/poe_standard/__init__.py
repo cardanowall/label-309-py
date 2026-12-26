@@ -1,7 +1,14 @@
 from __future__ import annotations
 
-from .cid_profile import is_valid_cid, validate_cid_profile
-from .encoder import encode_poe_record, encode_record_body_for_signing
+from cardanowall._crypto.cbor import EncodedMapKey
+
+from .cid_profile import ParsedCid, parse_cid, validate_cid_profile
+from .encoder import (
+    InvalidRecordError,
+    encode_poe_record,
+    encode_record_body_for_signing,
+    encode_signed_record_body,
+)
 from .error_codes import (
     CARRIAGE_ERROR_CODES,
     DUAL_SEVERITY_CODES,
@@ -16,6 +23,7 @@ from .error_codes import (
     error_code_registry_index,
     severity_of,
 )
+from .quote import quote_for_message
 from .schema import (
     EXTENSION_KEY_COMPANION_RE,
     EXTENSION_KEY_VENDOR_RE,
@@ -37,7 +45,6 @@ from .schema import (
     is_extension_key,
 )
 from .validator import (
-    DEFAULT_PASSPHRASE_PARAMS_CEILING,
     ValidateFail,
     ValidateOk,
     ValidateResult,
@@ -51,7 +58,6 @@ from .validator import (
 
 __all__ = [
     "CARRIAGE_ERROR_CODES",
-    "DEFAULT_PASSPHRASE_PARAMS_CEILING",
     "DUAL_SEVERITY_CODES",
     "ERROR_CODES",
     "ERROR_CODE_PART",
@@ -63,14 +69,17 @@ __all__ = [
     "VERIFIER_ERROR_CODES",
     "AeadAlgId",
     "Argon2Params",
+    "EncodedMapKey",
     "EncryptionEnvelope",
     "ErrorCode",
     "ErrorCodePart",
     "HashAlgId",
+    "InvalidRecordError",
     "Item",
     "KemAlgId",
     "MerkleCommit",
     "MerkleCommitAlgId",
+    "ParsedCid",
     "PassphraseAlgId",
     "PassphraseKdf",
     "PoeRecord",
@@ -85,12 +94,14 @@ __all__ = [
     "ValidatorRole",
     "encode_poe_record",
     "encode_record_body_for_signing",
+    "encode_signed_record_body",
     "error_code_registry_index",
     "fetch_set_uri_rejection",
     "is_arweave_tx_uri",
     "is_extension_key",
     "is_fetch_set_uri",
-    "is_valid_cid",
+    "parse_cid",
+    "quote_for_message",
     "severity_of",
     "validate",
     "validate_cid_profile",

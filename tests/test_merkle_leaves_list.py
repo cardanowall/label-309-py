@@ -9,11 +9,14 @@ negative codec tests below.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from cardanowall._crypto.cbor import CanonicalCborValue, encode_canonical_cbor
 from cardanowall._crypto.merkle_leaves_list import (
     DEFAULT_TREE_ALG,
     LEAVES_LIST_FORMAT_V1,
@@ -124,11 +127,6 @@ def test_round_trip_without_leaf_alg() -> None:
 
 
 def _build_blob(fmt: str, leaf_count: int) -> bytes:
-    from cardanowall._crypto.cbor import (
-        CanonicalCborValue,
-        encode_canonical_cbor,
-    )
-
     payload: dict[str | int, CanonicalCborValue] = {
         "format": fmt,
         "tree_alg": DEFAULT_TREE_ALG,
@@ -137,6 +135,29 @@ def _build_blob(fmt: str, leaf_count: int) -> bytes:
         "leaf_count": leaf_count,
     }
     return encode_canonical_cbor(payload)
+
+
+@pytest.mark.parametrize(
+    ("values", "code"),
+    [
+        # The format is read only from a document that was decoded.
+        (60_000, "SCHEMA_MERKLE_LEAVES_FORMAT_UNSUPPORTED"),
+        (100_000, "SCHEMA_MERKLE_LEAVES_MALFORMED"),
+    ],
+)
+def test_more_values_than_a_leaves_list_of_its_size_holds_are_not_decoded(
+    values: int, code: str
+) -> None:
+    blob = encode_canonical_cbor({"format": "another", "leaves": [None] * values})
+    with pytest.raises(MerkleLeavesListError) as exc:
+        decode_leaves_list(blob)
+    assert exc.value.code == code
+
+
+def test_a_list_of_several_thousand_leaves_is_read() -> None:
+    leaves = [hashlib.sha256(str(i).encode()).digest() for i in range(5_000)]
+    blob = encode_leaves_list(leaves=leaves, root=merkle_sha2_256_root(leaves))
+    assert decode_leaves_list(blob)["leaves"] == leaves
 
 
 def test_decode_rejects_unknown_format() -> None:
@@ -160,6 +181,13 @@ def test_encode_rejects_non_32_byte_leaf() -> None:
     assert exc.value.code == "SCHEMA_MERKLE_LEAVES_MALFORMED"
 
 
+@pytest.mark.parametrize("leaf_alg", [1, "\ufeffsha2-256"])
+def test_encode_reports_a_leaf_alg_no_decoder_reads_back(leaf_alg: Any) -> None:
+    with pytest.raises(MerkleLeavesListError) as caught:
+        encode_leaves_list(root=bytes(32), leaves=[bytes(32)], leaf_alg=leaf_alg)
+    assert caught.value.code == "SCHEMA_MERKLE_LEAVES_MALFORMED"
+
+
 def test_encode_rejects_empty_leaves() -> None:
     with pytest.raises(MerkleLeavesListError) as exc:
         encode_leaves_list(leaves=[], root=PINNED_ROOT)
@@ -173,11 +201,6 @@ def test_encode_rejects_wrong_length_root() -> None:
 
 
 def test_decode_rejects_non_map() -> None:
-    from cardanowall._crypto.cbor import (
-        CanonicalCborValue,
-        encode_canonical_cbor,
-    )
-
     payload: list[CanonicalCborValue] = [1, 2, 3]
     blob = encode_canonical_cbor(payload)
     with pytest.raises(MerkleLeavesListError) as exc:
@@ -186,11 +209,6 @@ def test_decode_rejects_non_map() -> None:
 
 
 def test_decode_rejects_wrong_length_leaf() -> None:
-    from cardanowall._crypto.cbor import (
-        CanonicalCborValue,
-        encode_canonical_cbor,
-    )
-
     payload: dict[str | int, CanonicalCborValue] = {
         "format": LEAVES_LIST_FORMAT_V1,
         "tree_alg": DEFAULT_TREE_ALG,
@@ -211,11 +229,6 @@ def test_decode_rejects_root_mismatch() -> None:
     `decodeLeavesList — schema rejection > rejects root that does not match
     recomputed Merkle root with MERKLE_ROOT_MISMATCH` case.
     """
-    from cardanowall._crypto.cbor import (
-        CanonicalCborValue,
-        encode_canonical_cbor,
-    )
-
     fake_root = b"\xab" * 32
     assert fake_root != PINNED_ROOT  # sanity: a different 32-byte value
     payload: dict[str | int, CanonicalCborValue] = {

@@ -1,13 +1,13 @@
-"""Layer 1 + Layer 2 NXDOMAIN proof against the synthetic mainnet corpus.
+"""The verifier needs no operator: the corpus under a deny list, and DNS.
 
-Layer 1 (the parametrised tests): the verifier MUST emit no HTTP call
-to an operator.example host when given the conformance deny-list AND when
-given an empty deny-list. Asserts service-independence is a property of
-the verifier, not a function of the operator's deny-list.
+Layer 1 (the parametrised tests): every record of the corpus resolves to its
+expected verdict with the conformance deny list and with an empty one, and
+no request goes to an ``operator.example`` host either way. Independence of
+the service is a property of the verifier, not of the deny list.
 
-Layer 2 (the optional Docker-only test below): with a real DNS resolver
-configured to NXDOMAIN operator.example, the default `fetch_outbound`
-MUST error rather than reach the network.
+Layer 2 (the last test, run only in a container whose resolver answers
+NXDOMAIN for ``operator.example``): the default transport fails to reach that
+host.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse
 
-import httpx
 import pytest
 
 from cardanowall.verifier import (
     DecryptionRecipient,
     FetchOutboundOptions,
+    OutboundFailedError,
     VerifyTxInput,
     default_fetch_outbound,
     verify_tx,
@@ -32,7 +32,7 @@ from cardanowall.verifier import (
 from ._corpus_schema import CorpusRecord, validate_corpus
 from ._stub_fetch import stub_fetch_from_record
 
-# Synthetic mainnet corpus — built by the TypeScript corpus generator.
+# The corpus is synthetic and byte-deterministic.
 
 CORPUS_PATH = Path(
     os.environ.get(
@@ -66,8 +66,8 @@ def _is_denied_operator_host(url: str) -> bool:
 
 
 def _verify_input(record: CorpusRecord, deny_hosts: tuple[str, ...]) -> VerifyTxInput:
-    # Route Blockfrost-provider records through the Blockfrost resolver and plumb
-    # any recipient secret keys into `decryption`, matching the golden writer.
+    # A record of the Blockfrost provider is resolved through Blockfrost, and
+    # the recipient keys of the record are the keyring of the run.
     use_blockfrost = record.get("provider") == "blockfrost"
     decryption = tuple(
         DecryptionRecipient(recipient_secret_key=bytes.fromhex(r["secret_key"]))
@@ -76,10 +76,8 @@ def _verify_input(record: CorpusRecord, deny_hosts: tuple[str, ...]) -> VerifyTx
     return VerifyTxInput(
         tx_hash=record["tx_hash"],
         cardano_gateway_chain=() if use_blockfrost else ("https://api.koios.rest/api/v1",),
-        # Pin the Arweave chain to the single gateway the corpus stub serves
-        # (the default rotation's membership/order is asserted separately in
-        # test_verifier_fetch.py); otherwise the verifier tries the default
-        # chain's first gateway, which this stub does not serve.
+        # One Arweave gateway, so that the run does not depend on the default
+        # list of gateways and its order.
         arweave_gateway_chain=("https://arweave.net",),
         blockfrost_project_id="corpus" if use_blockfrost else None,
         decryption=decryption if len(decryption) > 0 else None,
@@ -115,13 +113,10 @@ def test_verifies_record_with_empty_deny_hosts(record: CorpusRecord) -> None:
 )
 def test_rejects_direct_fetch_to_cardanowall_via_dns_nxdomain() -> None:
     async def go() -> None:
-        try:
+        with pytest.raises(OutboundFailedError):
             await default_fetch_outbound(
                 "https://operator.example/probe",
                 FetchOutboundOptions(method="GET", purpose="cardano"),
             )
-        except (httpx.HTTPError, OSError):
-            return
-        raise AssertionError("expected DNS-resolution-class error for operator.example")
 
     asyncio.run(go())

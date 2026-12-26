@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
-import cbor2
 import pytest
 
 from cardanowall._crypto.cbor import (
     CanonicalCborError,
     CanonicalCborValue,
+    EncodedMapKey,
     decode_canonical_cbor,
-    decode_cbor_permissive,
+    decode_cbor_any_encoding,
     encode_canonical_cbor,
 )
 
@@ -112,32 +112,48 @@ def test_decode_malformed_rejected() -> None:
         assert exc_info.value.code == "MALFORMED_CBOR", f"{vector['name']}: wrong error code"
 
 
-def test_decode_cbor_permissive_canonical_shape() -> None:
-    tx_like: list[Any] = [{"a": 1}, {"b": 2}, True, {0: {309: b"\x01\x02"}}]
-    encoded = cbor2.dumps(tx_like)
-    decoded = decode_cbor_permissive(encoded)
-    assert isinstance(decoded, list)
-    assert len(decoded) == 4
-    assert decoded[2] is True
-    assert decoded[3][0][309] == b"\x01\x02"
+_REENCODE = _load_corpus("canonical-reencode.json")
 
 
-def test_decode_cbor_permissive_equals_canonical_when_canonical() -> None:
-    value: CanonicalCborValue = {"a": 1, "b": [1, 2, 3]}
-    encoded = encode_canonical_cbor(value)
-    permissive = decode_cbor_permissive(encoded)
-    canonical = decode_canonical_cbor(encoded)
-    assert permissive == canonical
+@pytest.mark.parametrize("vector", _REENCODE, ids=[v["name"] for v in _REENCODE])
+def test_decoding_and_encoding_give_the_same_bytes(vector: dict[str, Any]) -> None:
+    data = bytes.fromhex(vector["cbor_hex"])
+    decoded = cast(CanonicalCborValue, decode_canonical_cbor(data))
+    assert encode_canonical_cbor(decoded) == data
 
 
-def test_decode_cbor_permissive_accepts_indefinite_length() -> None:
-    # 0x9f ... 0xff = indefinite-length array — canonical decoder rejects, permissive accepts.
-    indefinite = bytes.fromhex("9f0102ff")
-    permissive = decode_cbor_permissive(indefinite)
-    assert permissive == [1, 2]
+@pytest.mark.parametrize(
+    "value",
+    [
+        1.5,
+        2**64,
+        -(2**64) - 1,
+        {1, 2},
+        object(),
+        "\ud83d",
+        {"\ud83d": 1},
+        "\ufeffa",
+        {(1.5,): 0},
+        {EncodedMapKey(b"\x01"): 0},
+        {EncodedMapKey(b"\x61a"): 0},
+        {EncodedMapKey(b"\x41a"): 0},
+    ],
+    ids=repr,
+)
+def test_encoder_refuses_what_the_decoder_would_not_read_back(value: Any) -> None:
+    with pytest.raises(CanonicalCborError):
+        encode_canonical_cbor(value)
 
 
-def test_decode_cbor_permissive_propagates_malformed() -> None:
-    # 0x5b = bytes with 8-byte length prefix; not enough following bytes -> decode error.
-    with pytest.raises(cbor2.CBORDecodeError):
-        decode_cbor_permissive(b"\x5b\x00\x00")
+def test_encoder_tells_booleans_from_integers() -> None:
+    # ``True == 1`` in Python, but the two are different CBOR values.
+    assert encode_canonical_cbor([True, 1, False, 0]).hex() == "84f501f400"
+
+
+def test_any_encoding_reads_the_value_and_not_its_spelling() -> None:
+    # {1: [1, 2], "a": h'0102'} with an indefinite-length map, array, and byte
+    # string, the keys out of order, and the integer 1 in two bytes.
+    spelled = bytes.fromhex("bf 6161 5f41014102ff 1801 9f0102ff ff")
+    assert decode_cbor_any_encoding(spelled) == {1: [1, 2], "a": b"\x01\x02"}
+    with pytest.raises(CanonicalCborError):
+        decode_canonical_cbor(spelled)

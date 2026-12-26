@@ -1,0 +1,242 @@
+{
+  "description": "How a decoded record value is written into the JSON form of a report. cbor is one canonical CBOR item in hex; expected is the JSON value the record member of the report must hold for it. A map whose keys are all text becomes an object, any other map a list of [key, value] pairs in wire order; an integer beyond 53 bits becomes its decimal digits as text.",
+  "vectors": [
+    {
+      "name": "text",
+      "cbor": "6568656c6c6f",
+      "expected": "hello"
+    },
+    {
+      "name": "empty-text",
+      "cbor": "60",
+      "expected": ""
+    },
+    {
+      "name": "bytes-are-lower-case-hex",
+      "cbor": "4400abff10",
+      "expected": "00abff10"
+    },
+    {
+      "name": "empty-bytes",
+      "cbor": "40",
+      "expected": ""
+    },
+    {
+      "name": "true",
+      "cbor": "f5",
+      "expected": true
+    },
+    {
+      "name": "false",
+      "cbor": "f4",
+      "expected": false
+    },
+    {
+      "name": "null-in-a-list-stays",
+      "cbor": "81f6",
+      "expected": [
+        null
+      ]
+    },
+    {
+      "name": "zero",
+      "cbor": "00",
+      "expected": 0
+    },
+    {
+      "name": "small-integer",
+      "cbor": "182a",
+      "expected": 42
+    },
+    {
+      "name": "negative-integer",
+      "cbor": "3863",
+      "expected": -100
+    },
+    {
+      "name": "largest-number",
+      "cbor": "1b001fffffffffffff",
+      "expected": 9007199254740991
+    },
+    {
+      "name": "one-above-the-largest-number-is-text",
+      "cbor": "1b0020000000000000",
+      "expected": "9007199254740992"
+    },
+    {
+      "name": "largest-unsigned-64-bit-is-text",
+      "cbor": "1bffffffffffffffff",
+      "expected": "18446744073709551615"
+    },
+    {
+      "name": "smallest-number",
+      "cbor": "3b001ffffffffffffe",
+      "expected": -9007199254740991
+    },
+    {
+      "name": "one-below-the-smallest-number-is-text",
+      "cbor": "3b001fffffffffffff",
+      "expected": "-9007199254740992"
+    },
+    {
+      "name": "smallest-64-bit-is-text",
+      "cbor": "3bffffffffffffffff",
+      "expected": "-18446744073709551616"
+    },
+    {
+      "name": "list",
+      "cbor": "83010203",
+      "expected": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "empty-list",
+      "cbor": "80",
+      "expected": []
+    },
+    {
+      "name": "nested-list",
+      "cbor": "8201820203",
+      "expected": [
+        1,
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "name": "text-keyed-map-is-an-object",
+      "cbor": "a2616101616202",
+      "expected": {
+        "a": 1,
+        "b": 2
+      }
+    },
+    {
+      "name": "empty-map-is-an-object",
+      "cbor": "a0",
+      "expected": {}
+    },
+    {
+      "name": "null-member-of-a-map-stays",
+      "cbor": "a16161f6",
+      "expected": {
+        "a": null
+      }
+    },
+    {
+      "name": "integer-keyed-map-is-a-list-of-pairs",
+      "cbor": "a2016161026162",
+      "expected": [
+        [
+          1,
+          "a"
+        ],
+        [
+          2,
+          "b"
+        ]
+      ]
+    },
+    {
+      "name": "mixed-keys-make-a-list-of-pairs-in-wire-order",
+      "cbor": "a20a6178616101",
+      "expected": [
+        [
+          10,
+          "x"
+        ],
+        [
+          "a",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "bytes-key-is-hex-in-its-pair",
+      "cbor": "a141ff01",
+      "expected": [
+        [
+          "ff",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "negative-key",
+      "cbor": "a12001",
+      "expected": [
+        [
+          -1,
+          1
+        ]
+      ]
+    },
+    {
+      "name": "large-integer-key-is-text-in-its-pair",
+      "cbor": "a11b002000000000000001",
+      "expected": [
+        [
+          "9007199254740992",
+          1
+        ]
+      ]
+    },
+    {
+      "name": "map-inside-a-pair",
+      "cbor": "a101a1616102",
+      "expected": [
+        [
+          1,
+          {
+            "a": 2
+          }
+        ]
+      ]
+    },
+    {
+      "name": "pairs-inside-an-object",
+      "cbor": "a1616da10102",
+      "expected": {
+        "m": [
+          [
+            1,
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "name": "proto-is-an-ordinary-member",
+      "cbor": "a1695f5f70726f746f5f5f01",
+      "expected": {
+        "__proto__": 1
+      }
+    },
+    {
+      "name": "constructor-is-an-ordinary-member",
+      "cbor": "a16b636f6e7374727563746f7201",
+      "expected": {
+        "constructor": 1
+      }
+    },
+    {
+      "name": "a-record",
+      "cbor": "a2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111",
+      "expected": {
+        "v": 1,
+        "items": [
+          {
+            "hashes": {
+              "sha2-256": "1111111111111111111111111111111111111111111111111111111111111111"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

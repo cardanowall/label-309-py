@@ -33,21 +33,31 @@ StorageTarget = Literal["arweave"]
 #
 # The SDK presents the wire shape directly: caller passes a ``target`` enum
 # and a list of byte blobs; the SDK assembles the multipart form. Up to 32
-# files per call. The response carries a per-file outcome entry — successful
-# files land as ``{ok: true, uri, sha256, bytes}``, failed ones as
-# ``{ok: false, error}``.
+# files per call. The response carries one outcome entry per file, of three
+# kinds: stored (``{ok: true, uri, sha256, bytes}``), refused
+# (``{ok: false, error}``), or accepted (``{accepted: true, attempt_id}``: the
+# same bytes are already being stored; ``GET /poe/uploads/attempts/{attempt_id}``
+# tells how it ended).
 #
-# Billing: free. The storage cost is part of the publish quote (POST
-# /poe/quote → POST /poe/publish); it is debited once at publish time against
-# the locked price snapshot.
+# A 200 can mix the kinds. ``uploads()`` returns them as they are; the helpers
+# that need a URI follow an accepted attempt to its end and raise
+# ``PartialUploadError`` for a refused file.
+#
+# Billing: an upload is not free. Storage is charged when the bytes are
+# stored; the publish that references them charges the rest.
 
 
 class UploadSuccessEntry(TypedDict):
+    """A file the gateway stored."""
+
     idx: int
     ok: Literal[True]
     uri: str
     sha256: str
     bytes: int
+    # What storing the file cost, in micro-USD: 0 when it cost nothing. Absent
+    # when the file matched bytes that were already stored.
+    charged_usd_micros: NotRequired[int]
 
 
 class UploadFailureErrorBlock(TypedDict):
@@ -56,12 +66,24 @@ class UploadFailureErrorBlock(TypedDict):
 
 
 class UploadFailureEntry(TypedDict):
+    """A file the gateway refused; nothing was stored or charged for it."""
+
     idx: int
     ok: Literal[False]
     error: UploadFailureErrorBlock
 
 
-UploadEntry = UploadSuccessEntry | UploadFailureEntry
+class UploadAcceptedEntry(TypedDict):
+    """A file whose bytes the gateway is already storing. Its outcome is read
+    from ``GET /poe/uploads/attempts/{attempt_id}`` (see
+    :data:`UploadAttemptStatus`)."""
+
+    idx: int
+    accepted: Literal[True]
+    attempt_id: str
+
+
+UploadEntry = UploadSuccessEntry | UploadFailureEntry | UploadAcceptedEntry
 
 
 class UploadsResponse(TypedDict):
@@ -72,11 +94,11 @@ class UploadsResponse(TypedDict):
 # Resumable / chunked upload sessions — /poe/uploads/sessions + /attempts
 # =============================================================================
 #
-# A file at or below ``RESUMABLE_THRESHOLD_BYTES`` is sent with the single-shot
-# multipart ``uploads()`` call; a larger file is uploaded as a content-addressed
-# session — create, PUT each fixed-size chunk, complete — converging on one
-# ``ar://`` URI. These TypedDicts are the wire shapes of the session/attempt
-# routes; the driver lives in :mod:`cardanowall.client.resumable_upload`.
+# A file at or below ``RESUMABLE_THRESHOLD_BYTES`` is sent with one multipart
+# request; a larger file is uploaded as a content-addressed session — create,
+# PUT each fixed-size chunk, complete — converging on one ``ar://`` URI. These
+# TypedDicts are the wire shapes of the session/attempt routes; the driver
+# lives in :mod:`cardanowall.client.resumable_upload`.
 
 
 class UploadSessionCreateResponse(TypedDict):
@@ -106,7 +128,7 @@ class UploadSessionStatus(TypedDict, total=False):
     """``GET /poe/uploads/sessions/{sid}`` — the live session state."""
 
     session_id: str
-    # 'pending' | 'assembling' | 'completed' | 'failed' | 'expired' (string-tolerant).
+    # 'open' | 'assembling' | 'completed' | 'failed' | 'expired' (string-tolerant).
     state: str
     sha256: str
     total_bytes: int
@@ -211,6 +233,11 @@ class UploadResumableResult(TypedDict):
     bytes: int
     # ``True`` when the bytes were already stored (create-time or commit-time dedup).
     deduplicated: bool
+    # What the gateway charged for storing the bytes, in micro-USD, when its
+    # answer says: 0 for bytes that cost nothing this time. Absent when the
+    # answer names no charge (an upload that matched stored bytes before it was
+    # sent, a resumed session that had already finished).
+    charged_usd_micros: NotRequired[int]
     # Which ingress path carried the bytes.
     mode: Literal["single-shot", "chunked"]
 
@@ -235,8 +262,11 @@ class QuoteBreakdown(TypedDict):
     decimal string of USD micro-cents.
     """
 
+    # The Cardano transaction fee.
     network_usd_micros: str
+    # Storage of the files, the operator's margin on it included.
     storage_usd_micros: str
+    # The operator's margin on the network component.
     service_usd_micros: str
 
 
@@ -284,11 +314,6 @@ class QuoteResponse(TypedDict, total=False):
 # =============================================================================
 
 
-class RecordSignature(TypedDict, total=False):
-    cose_sign1: str  # required
-    cose_key: str
-
-
 class PoeItemResponse(TypedDict, total=False):
     item_idx: int
     hashes: dict[str, str]
@@ -299,7 +324,8 @@ class PoeItemResponse(TypedDict, total=False):
 class PoeStatusSnapshot(TypedDict):
     """A record's publish-lifecycle snapshot as carried by every event on
     ``GET /poe/events/{poe_id}`` (the initial ``state`` frame and each live
-    event alike).
+    event alike), and by the error a publish raises when the gateway reports
+    the record as failed for good.
 
     ``status`` is normalised before delivery: the raw engine statuses
     ``submitted`` / ``permanent_failure`` read as ``confirming`` / ``failed``;
@@ -387,13 +413,19 @@ class PublishBatchResponse(TypedDict):
 # on anchored rows; un-anchored rows (block_height is None) only surface to
 # their owner with 'submitting' / 'failed'. The field is None only as
 # defense-in-depth for the impossible un-anchored-leaked-to-non-owner case.
+#
+# A record its owner published through this gateway is listed from the moment
+# it is accepted, before a transaction carries it: until then ``tx_hash`` is
+# ``None`` and the row is told apart by its ``id``.
 
 RecordStatus = Literal["submitting", "confirming", "confirmed", "failed"]
 RecordScheme = Literal[0, 1, 2]
 
 
 class RecordResource(TypedDict, total=False):
-    tx_hash: str
+    # The anchoring transaction; ``None`` while the record has not been
+    # submitted in one.
+    tx_hash: str | None
     status: RecordStatus | None
     block_height: int | None
     block_time: str | None
@@ -404,27 +436,51 @@ class RecordResource(TypedDict, total=False):
     metadata_cbor_base64: str
     # Owner-only — present iff the caller authenticated as the row's owner.
     account_id: str
+    # Owner-only: the gateway's id of the publish (``poe_…``), the same id
+    # ``poe.publish`` returned and ``poe.wait`` follows.
+    id: str
+    # The conformance profile the gateway classified the record under, when it
+    # reports one.
+    conformance_profile: ConformanceProfile
 
 
 # =============================================================================
 # GET /records — paginated record list (client.records.list)
 # =============================================================================
 #
-# The optional ``sealed`` filter narrows the page to sealed records addressed
-# to the authenticated caller (the gateway resolves "addressed to me" from the
-# identity behind the bearer token); omitting it lists every record the caller
-# may read. Each page entry is the same ``RecordResource`` projection
-# ``records.get`` returns.
+# The feed is the same for every caller: the gateway does not know who a
+# sealed record is addressed to. The optional filters narrow the page by what
+# is public about a record (its scheme, its signer, where it sits on chain);
+# finding the sealed records one can open is done on the client, by trying
+# one's own keys on each. Each page entry is the same ``RecordResource``
+# projection ``records.get`` returns.
 
 
-class RecordsListInput(TypedDict, total=False):
+class RecordsFilter(TypedDict, total=False):
+    """The narrowing filters ``records.list`` and ``records.count`` share, on
+    top of the publisher key each of them takes as ``signer``."""
+
+    # Narrow to a single record scheme: 0 (open), 1 (sealed), or 2 (passphrase).
+    scheme: RecordScheme
+    # When ``True``, narrow to sealed records (scheme != 0), whoever they are
+    # addressed to.
+    sealed: bool
+    # Inclusive bounds on block height.
+    from_block: int
+    to_block: int
+    # Inclusive bounds on block time (ISO-8601 datetime strings).
+    from_time: str
+    to_time: str
+
+
+class RecordsListInput(RecordsFilter, total=False):
     # Opaque pagination cursor — pass back the ``next_cursor`` from a prior page.
     cursor: str | None
     # Page size (the gateway may clamp).
     limit: int
-    # When ``True``, restrict the page to sealed records addressed to the
-    # authenticated caller. When omitted, list every record the caller may read.
-    sealed: bool
+    # Narrow to one publisher: 64 lowercase-hex characters (the publisher's
+    # Ed25519 verification key).
+    signer: str
 
 
 class RecordsListResponse(TypedDict):
@@ -457,25 +513,17 @@ class RecordsListResponse(TypedDict):
 # The remaining filters are the same narrowing grammar as the list route.
 
 
-class RecordsCountInput(TypedDict):
+class RecordsCountInput(RecordsFilter):
     """Filter for :meth:`RecordsNamespace.count`.
 
     ``signer`` is REQUIRED (64 lowercase-hex Ed25519 verification-key bytes); the
-    rest are optional narrowers on top of the signer scope, using the same wire
-    query names as the list route.
+    :class:`RecordsFilter` members are optional narrowers on top of the signer
+    scope, using the same wire query names as the list route.
     """
 
     # REQUIRED. 64 lowercase-hex characters (the publisher's Ed25519 verification
     # key). The gateway 422s a count without it.
     signer: str
-    # Optional narrowers (all NotRequired via total=False semantics below).
-    scheme: NotRequired[RecordScheme]
-    sealed: NotRequired[bool]
-    from_block: NotRequired[int]
-    to_block: NotRequired[int]
-    # ISO-8601 datetime strings.
-    from_time: NotRequired[str]
-    to_time: NotRequired[str]
 
 
 class RecordsCountResponse(TypedDict):
@@ -512,13 +560,14 @@ __all__ = [
     "QuoteResponse",
     "RecordResource",
     "RecordScheme",
-    "RecordSignature",
     "RecordStatus",
     "RecordsCountInput",
     "RecordsCountResponse",
+    "RecordsFilter",
     "RecordsListInput",
     "RecordsListResponse",
     "StorageTarget",
+    "UploadAcceptedEntry",
     "UploadAttemptCommitted",
     "UploadAttemptReleased",
     "UploadAttemptReserved",

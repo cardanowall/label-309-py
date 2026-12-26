@@ -11,6 +11,7 @@ from __future__ import annotations
 import hmac
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from typing import cast
 
 from cardanowall._crypto.merkle_sha2_256 import (
     merkle_sha2_256_inclusion_proof,
@@ -27,6 +28,13 @@ from .constants import (
     INCLUSION_CERTIFICATE_FORMAT_V1,
     METADATA_LABEL_309,
 )
+from .field_rules import (
+    MAX_BLOCK_TIME,
+    block_time_iso,
+    is_block_time,
+    is_count,
+    is_transaction_hash,
+)
 from .types import (
     CertificateAnchor,
     CertificateMerkle,
@@ -39,25 +47,11 @@ from .types import (
 
 _DIGEST_LENGTH = 32
 
-# ``block_time`` is POSIX seconds. It must be a non-negative integer that maps to
-# a calendar year in 1..=9999, so ``block_time_iso`` renders the same fixed
-# ``YYYY-MM-DDTHH:MM:SS.000Z`` shape across every producer. 253402300800 is the
-# POSIX second of 10000-01-01T00:00:00Z (the first instant past year 9999).
-_MAX_BLOCK_TIME_EXCLUSIVE = 253_402_300_800
-
-
-def _iso_from_posix(seconds: int) -> str:
-    # Reproduce JavaScript's Date(...).toISOString(): always millisecond
-    # precision with a trailing 'Z'. Python's datetime.isoformat() would emit
-    # '+00:00' and drop zero milliseconds, so we format the fixed shape by hand
-    # to keep field-value parity with the TypeScript twin.
-    dt = datetime.fromtimestamp(seconds, tz=UTC)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
-
 
 def _now_iso() -> str:
-    dt = datetime.now(tz=UTC)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+    # The shape of ``block_time_iso``, with the milliseconds of the clock.
+    now = datetime.now(tz=UTC)
+    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
 def build_inclusion_certificate(
@@ -70,42 +64,53 @@ def build_inclusion_certificate(
 ) -> InclusionCertificateV1:
     """Build an inclusion certificate over the given leaves for the given targets.
 
-    For each target this finds the leaf's index in ``leaves``, computes its
-    sibling path, re-verifies the path against ``merkle.root``, and records the
-    verdict. A target not present in ``leaves`` is still emitted as an item with
-    ``verified`` False and an ``error`` string — the certificate stays honest
-    about misses rather than dropping them.
+    For each target this finds the leaf's index in ``leaves`` (or takes the one
+    the target names), computes its sibling path, re-verifies the path against
+    ``merkle.root``, and records the verdict. A target not present in ``leaves``
+    is still emitted as an item with ``verified`` False and an ``error`` string:
+    the certificate stays honest about misses rather than dropping them.
 
     ``generated_at`` is written verbatim to the certificate; supply a fixed value
     to make the emitted JSON reproducible (cross-language parity vectors pin it).
     When omitted, the current time is used. It is purely informational and never
     trusted by a verifier.
 
-    Raises only on structural misuse of the inputs:
+    Raises ``ValueError`` only on structural misuse of the inputs:
 
+    - ``targets`` is empty (a certificate proves at least one leaf),
     - ``merkle.tree_alg`` is not ``"rfc9162-sha256"``,
     - ``merkle.root`` is not exactly 32 bytes,
-    - ``merkle.tree_size`` does not equal ``len(leaves)``, or
-    - ``merkle.root`` does not match the root recomputed from ``leaves``.
+    - ``merkle.tree_size`` does not equal ``len(leaves)``,
+    - ``merkle.root`` does not match the root recomputed from ``leaves``,
+    - ``anchor.tx_hash`` is not 64 lowercase hex characters,
+    - ``anchor.block_time`` is outside the years 1970 to 9999, or
+    - ``anchor.block_height``, ``anchor.slot`` or
+      ``anchor.confirmations_at_generation`` is given and is not an integer in
+      ``0 .. 2^53 - 1``.
     """
+    # A file without items is not a certificate: every reader refuses it.
+    if len(targets) == 0:
+        raise ValueError(
+            "build_inclusion_certificate: targets is empty, there is nothing to certify"
+        )
     if merkle.tree_alg != CERTIFICATE_TREE_ALG:
         raise ValueError(
-            f"build_inclusion_certificate: unsupported tree_alg {merkle.tree_alg!r} "
+            "build_inclusion_certificate: unsupported merkle.tree_alg "
             f"(only {CERTIFICATE_TREE_ALG!r} is supported)"
         )
     if not isinstance(merkle.root, (bytes, bytearray)) or len(merkle.root) != _DIGEST_LENGTH:
         raise ValueError(
             f"build_inclusion_certificate: merkle.root must be a {_DIGEST_LENGTH}-byte value"
         )
-    if merkle.tree_size != len(leaves):
+    if not is_count(merkle.tree_size) or merkle.tree_size != len(leaves):
         raise ValueError(
             f"build_inclusion_certificate: merkle.tree_size ({merkle.tree_size}) "
             f"!= len(leaves) ({len(leaves)})"
         )
     # The declared root must be the root the given leaves actually produce.
     # Building proofs against a root the leaves do not hash to would emit a
-    # certificate every item of which fails verification — a structural misuse,
-    # not an honest miss, so we refuse it up front. (Recomputing also validates
+    # certificate every item of which fails verification: a structural misuse,
+    # not an honest miss, so it is refused up front. (Recomputing also validates
     # every leaf is a 32-byte digest, which the index lookup would otherwise skip.)
     recomputed_root = merkle_sha2_256_root(leaves)
     if not hmac.compare_digest(recomputed_root, bytes(merkle.root)):
@@ -113,16 +118,21 @@ def build_inclusion_certificate(
             "build_inclusion_certificate: merkle.root does not match the root "
             "recomputed from leaves"
         )
-    if (
-        not isinstance(anchor.block_time, int)
-        or isinstance(anchor.block_time, bool)
-        or anchor.block_time < 0
-        or anchor.block_time >= _MAX_BLOCK_TIME_EXCLUSIVE
-    ):
+    if not is_transaction_hash(anchor.tx_hash):
         raise ValueError(
-            f"build_inclusion_certificate: anchor.block_time {anchor.block_time!r} out of range "
-            f"[0, {_MAX_BLOCK_TIME_EXCLUSIVE}) (must map to a year in 1..=9999)"
+            "build_inclusion_certificate: anchor.tx_hash must be 64 lowercase hex characters"
         )
+    if not is_block_time(anchor.block_time):
+        raise ValueError(
+            "build_inclusion_certificate: anchor.block_time must be an integer in "
+            f"0 .. {MAX_BLOCK_TIME} (POSIX seconds of the years 1970 to 9999)"
+        )
+    for field in ("block_height", "slot", "confirmations_at_generation"):
+        count = getattr(anchor, field)
+        if count is not None and not is_count(count):
+            raise ValueError(
+                f"build_inclusion_certificate: anchor.{field} must be an integer in 0 .. 2^53 - 1"
+            )
 
     items = [_build_item(target, leaves, bytes(merkle.root)) for target in targets]
 
@@ -150,7 +160,7 @@ def _build_item(
     is_well_formed = (
         isinstance(target.leaf, (bytes, bytearray)) and len(target.leaf) == _DIGEST_LENGTH
     )
-    index = _find_leaf_index(leaves, bytes(target.leaf)) if is_well_formed else -1
+    index = _find_leaf_index(leaves, target) if is_well_formed else -1
 
     proof: list[str] = []
     verified = False
@@ -159,7 +169,11 @@ def _build_item(
     if not is_well_formed:
         error = f"leaf must be a {_DIGEST_LENGTH}-byte value"
     elif index < 0:
-        error = "leaf not found in the committed leaf set"
+        error = (
+            "leaf not found in the committed leaf set"
+            if target.index is None
+            else "leaf not found at the given index of the committed leaf set"
+        )
     else:
         sibling = merkle_sha2_256_inclusion_proof(leaves, index)
         proof = [s.hex() for s in sibling]
@@ -167,10 +181,10 @@ def _build_item(
             bytes(target.leaf), index, len(leaves), sibling, root
         )
 
-    # Construct the item in the normative key order so the serialised JSON is
-    # stable across the parity twins:
+    # The members go in the normative order, so the serialised JSON is the
+    # same in every implementation:
     #   { leaf, leaf_alg?, index, proof, verified, label?, error? }
-    item: InclusionCertificateItem = {"leaf": bytes(target.leaf).hex()}  # type: ignore[typeddict-item]
+    item: dict[str, object] = {"leaf": bytes(target.leaf).hex()}
     if target.leaf_alg is not None:
         item["leaf_alg"] = target.leaf_alg
     item["index"] = index
@@ -180,34 +194,34 @@ def _build_item(
         item["label"] = target.label
     if error is not None:
         item["error"] = error
-    return item
+    return cast(InclusionCertificateItem, item)
 
 
-def _find_leaf_index(leaves: Sequence[bytes], target: bytes) -> int:
-    """Index of the first leaf byte-equal to ``target``, or -1.
+def _find_leaf_index(leaves: Sequence[bytes], target: CertificateTarget) -> int:
+    """Index of the leaf the target names: the one at ``target.index`` when it
+    gives one, else the first byte-equal leaf. -1 when there is no such leaf.
 
-    Equality is checked with the constant-time digest comparator on equal-length
-    values, so a non-32-byte stored leaf simply does not match.
+    Equality is checked with the constant-time digest comparator; the leaves are
+    digests by now, the root was computed from them.
     """
-    for i, leaf in enumerate(leaves):
-        if (
-            isinstance(leaf, (bytes, bytearray))
-            and len(leaf) == len(target)
-            and hmac.compare_digest(bytes(leaf), target)
-        ):
-            return i
-    return -1
+    leaf, index = bytes(target.leaf), target.index
+    if index is None:
+        return next(
+            (i for i, held in enumerate(leaves) if hmac.compare_digest(bytes(held), leaf)), -1
+        )
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(leaves):
+        return -1
+    return index if hmac.compare_digest(bytes(leaves[index]), leaf) else -1
 
 
 def _build_anchor(anchor: CertificateAnchor) -> InclusionCertificateAnchor:
-    block_time_iso = _iso_from_posix(anchor.block_time)
     out: InclusionCertificateAnchor = {
         "chain": anchor.chain,
         "network": anchor.network,
         "tx_hash": anchor.tx_hash,
         "metadata_label": METADATA_LABEL_309,
         "block_time": anchor.block_time,
-        "block_time_iso": block_time_iso,
+        "block_time_iso": block_time_iso(anchor.block_time),
     }
     if anchor.block_height is not None:
         out["block_height"] = anchor.block_height
@@ -222,7 +236,7 @@ def _build_anchor(anchor: CertificateAnchor) -> InclusionCertificateAnchor:
 
 def _build_merkle(merkle: CertificateMerkle) -> InclusionCertificateMerkle:
     out: InclusionCertificateMerkle = {
-        "tree_alg": merkle.tree_alg,
+        "tree_alg": CERTIFICATE_TREE_ALG,
         "root": bytes(merkle.root).hex(),
         "tree_size": merkle.tree_size,
     }

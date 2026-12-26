@@ -1,0 +1,90 @@
+{
+  "description": "Values a caller supplies for a request header (the API key, an idempotency key) and whether a client lets them through. Visible ASCII only (0x21 to 0x7E); anything else is refused before a request is built, by an error that does not contain the value.",
+  "vectors": [
+    {
+      "name": "a-key-like-value",
+      "value": "sk_live-ABC.def~123",
+      "accepted": true
+    },
+    {
+      "name": "every-visible-ascii-character",
+      "value": "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+      "accepted": true
+    },
+    {
+      "name": "empty",
+      "value": "",
+      "accepted": true
+    },
+    {
+      "name": "trailing-line-feed",
+      "value": "pasted-key\n",
+      "accepted": false
+    },
+    {
+      "name": "carriage-return",
+      "value": "pasted-key\r",
+      "accepted": false
+    },
+    {
+      "name": "a-second-header-line",
+      "value": "pasted-key\r\nx-injected: 1",
+      "accepted": false
+    },
+    {
+      "name": "inner-space",
+      "value": "pasted key",
+      "accepted": false
+    },
+    {
+      "name": "leading-space",
+      "value": " pasted-key",
+      "accepted": false
+    },
+    {
+      "name": "trailing-space",
+      "value": "pasted-key ",
+      "accepted": false
+    },
+    {
+      "name": "tab",
+      "value": "pasted\tkey",
+      "accepted": false
+    },
+    {
+      "name": "nul",
+      "value": "pasted-key\u0000",
+      "accepted": false
+    },
+    {
+      "name": "delete",
+      "value": "pasted-key\u007f",
+      "accepted": false
+    },
+    {
+      "name": "c1-control",
+      "value": "pasted-key\u0085",
+      "accepted": false
+    },
+    {
+      "name": "non-breaking-space",
+      "value": "pasted\u00a0key",
+      "accepted": false
+    },
+    {
+      "name": "latin-1-letter",
+      "value": "cl\u00e9",
+      "accepted": false
+    },
+    {
+      "name": "beyond-latin-1",
+      "value": "\u043a\u043b\u044e\u0447",
+      "accepted": false
+    },
+    {
+      "name": "beyond-the-basic-plane",
+      "value": "key-\ud83d\udd11",
+      "accepted": false
+    }
+  ]
+}

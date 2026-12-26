@@ -7,16 +7,21 @@ crypto keyring / result types (:class:`RecipientKeyBundle`, :class:`UnwrapResult
 :class:`TrialDecryptOnlyResult`) and the verifier decryption credentials
 (:class:`DecryptionRecipient`, :class:`DecryptionPassphrase`) each hand-write a
 redacting ``__repr__`` that shows only non-secret metadata behind a
-``<redacted>`` placeholder.
+``<redacted>`` placeholder. The gateway client keeps its API key out of the
+debug form of everything that holds it.
 """
 
 from __future__ import annotations
+
+import httpx
 
 from cardanowall._crypto.sealed_poe import (
     RecipientKeyBundle,
     TrialDecryptOnlyResult,
     UnwrapResult,
 )
+from cardanowall.client.label309_client import Label309Client
+from cardanowall.client.transport import ClientTimeouts, ResolvedConfig
 from cardanowall.verifier.types import DecryptionPassphrase, DecryptionRecipient
 
 # Distinctive secret markers: a byte pattern (checked as hex AND as its raw
@@ -25,6 +30,7 @@ _SECRET_KEY = bytes.fromhex("deadbeef") * 8  # 32 bytes
 _SECRET_KEY_HEX = _SECRET_KEY.hex()
 _SECRET_PLAINTEXT = b"TOPSECRET-recovered-plaintext-should-never-appear"
 _SECRET_PASSPHRASE = "hunter2-passphrase-should-never-appear"
+_SECRET_API_KEY = "api-key-should-never-appear-0123456789"
 
 
 def _forms(value: object) -> list[str]:
@@ -84,3 +90,25 @@ def test_decryption_passphrase_repr_redacts_the_passphrase() -> None:
     credential = DecryptionPassphrase(passphrase=_SECRET_PASSPHRASE)
     _assert_absent(credential, _SECRET_PASSPHRASE)
     assert "<redacted>" in repr(credential)
+
+
+def test_the_api_key_is_in_no_debug_form_of_the_client() -> None:
+    client = Label309Client(base_url="https://gateway.example.com/api/v1", api_key=_SECRET_API_KEY)
+    holders: list[object] = [client, client.poe, client.records, client.account]
+    for holder in list(holders):
+        # Whatever the object keeps in its attributes: the configuration, the
+        # HTTP client, anything a debugger or a log formatter would walk into.
+        holders.extend(vars(holder).values())
+    for holder in holders:
+        _assert_absent(holder, _SECRET_API_KEY)
+
+
+def test_the_resolved_configuration_shows_where_it_points_but_not_the_key() -> None:
+    config = ResolvedConfig(
+        base_url="https://gateway.example.com/api/v1",
+        api_key=_SECRET_API_KEY,
+        http_client=httpx.AsyncClient(),
+        timeouts=ClientTimeouts(),
+    )
+    _assert_absent(config, _SECRET_API_KEY)
+    assert "https://gateway.example.com/api/v1" in repr(config)

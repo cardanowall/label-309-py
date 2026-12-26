@@ -1,0 +1,294 @@
+{
+  "description": "Where a redirect answer may lead. next is the address of the following request, or null when the answer is not followed. Only a transaction fetched from an Arweave gateway follows redirects, only over https, and only to the host the fetch started from or below it.",
+  "vectors": [
+    {
+      "name": "sandbox-subdomain",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://sandbox.gw.example/abc",
+      "next": "https://sandbox.gw.example/abc"
+    },
+    {
+      "name": "same-host",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://gw.example/raw/abc",
+      "next": "https://gw.example/raw/abc"
+    },
+    {
+      "name": "relative-path",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "/raw/abc",
+      "next": "https://gw.example/raw/abc"
+    },
+    {
+      "name": "sibling-of-the-previous-hop",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://a.gw.example/abc",
+      "location": "https://b.gw.example/abc",
+      "next": "https://b.gw.example/abc"
+    },
+    {
+      "name": "back-to-the-first-host",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://a.gw.example/abc",
+      "location": "https://gw.example/x",
+      "next": "https://gw.example/x"
+    },
+    {
+      "name": "other-host",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://evil.example/abc",
+      "next": null
+    },
+    {
+      "name": "suffix-without-a-dot",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://evilgw.example/abc",
+      "next": null
+    },
+    {
+      "name": "parent-domain",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://a.gw.example/abc",
+      "fromUrl": "https://a.gw.example/abc",
+      "location": "https://gw.example/abc",
+      "next": null
+    },
+    {
+      "name": "subdomain-of-the-previous-hop-only",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://a.gw.example/abc",
+      "location": "https://a.gw.example.evil.example/",
+      "next": null
+    },
+    {
+      "name": "plain-http",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "http://sandbox.gw.example/abc",
+      "next": null
+    },
+    {
+      "name": "plain-http-start",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "http://gw.example/abc",
+      "fromUrl": "http://gw.example/abc",
+      "location": "http://gw.example/raw/abc",
+      "next": null
+    },
+    {
+      "name": "no-location",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": null,
+      "next": null
+    },
+    {
+      "name": "empty-location",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "",
+      "next": null
+    },
+    {
+      "name": "other-scheme",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "ftp://gw.example/abc",
+      "next": null
+    },
+    {
+      "name": "metadata-address",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://169.254.169.254/latest",
+      "next": null
+    },
+    {
+      "name": "loopback-in-another-spelling",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://0x7f.1/",
+      "next": null
+    },
+    {
+      "name": "denied-subdomain",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1",
+        "*.gw.example"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://sandbox.gw.example/abc",
+      "next": null
+    },
+    {
+      "name": "credentials-in-target",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://user:pw@gw.example/abc",
+      "next": null
+    },
+    {
+      "name": "backslash-in-target",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://gw.example\\@evil.example/",
+      "next": null
+    },
+    {
+      "name": "space-in-target",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://gw.example/a b",
+      "next": null
+    },
+    {
+      "name": "upper-case-target",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://SANDBOX.GW.example/abc",
+      "next": "https://sandbox.gw.example/abc"
+    },
+    {
+      "name": "other-port",
+      "purpose": "arweave",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://gw.example:8443/abc",
+      "next": "https://gw.example:8443/abc"
+    },
+    {
+      "name": "ipfs-is-not-followed",
+      "purpose": "ipfs",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://sandbox.gw.example/abc",
+      "next": null
+    },
+    {
+      "name": "cardano-is-not-followed",
+      "purpose": "cardano",
+      "denyHosts": [
+        "localhost",
+        "127.0.0.1"
+      ],
+      "startUrl": "https://gw.example/abc",
+      "fromUrl": "https://gw.example/abc",
+      "location": "https://gw.example/abc",
+      "next": null
+    }
+  ]
+}

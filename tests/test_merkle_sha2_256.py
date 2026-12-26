@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -176,37 +177,35 @@ def test_verify_inclusion_returns_false_for_single_leaf_with_siblings() -> None:
     assert merkle_sha2_256_verify_inclusion(PINNED_D[0], 0, 1, [b"\x00" * 32], root) is False
 
 
-# An out-of-range (index, tree_size) pair is a structural error, not a "does not
-# verify" verdict: the fold's shift arithmetic is undefined outside the safe
-# domain 1 <= tree_size <= 2^32 - 1, 0 <= index < tree_size. Both the proof and
-# the verify entry points reject it (raise), matching the TypeScript and Rust
-# twins, so a forged oversized tree_size cannot slip a forged proof through.
+# The fold's shift arithmetic is exact only inside the safe domain
+# 1 <= tree_size <= 2^32 - 1, 0 <= index < tree_size. The verifier settles the
+# range before the first hash and answers False outside it, so a forged
+# oversized tree_size cannot slip a forged proof through; the proof builder,
+# which is handed a tree it holds in memory, raises.
 
 
-def test_verify_inclusion_raises_on_tree_size_out_of_range() -> None:
-    root = merkle_sha2_256_root([PINNED_D[0]])
-    with pytest.raises(MerkleError):
-        merkle_sha2_256_verify_inclusion(PINNED_D[0], 0, 0, [], root)
-    with pytest.raises(MerkleError):
-        merkle_sha2_256_verify_inclusion(PINNED_D[0], 0, _MAX_TREE_SIZE + 1, [], root)
-
-
-def test_verify_inclusion_raises_on_index_out_of_range() -> None:
+@pytest.mark.parametrize(
+    ("index", "tree_size"),
+    [
+        pytest.param(1, _MAX_TREE_SIZE + 1, id="a tree size of 2^32"),
+        pytest.param(1, 2**32 + 4, id="a tree size that wraps to 4 in 32 bits"),
+        pytest.param(0, 0, id="a tree size of zero"),
+        pytest.param(1, -4, id="a negative tree size"),
+        pytest.param(1, 4.0, id="a tree size that is not an integer"),
+        pytest.param(1, "4", id="a tree size that is a text"),
+        pytest.param(-1, 4, id="a negative index"),
+        pytest.param(4, 4, id="an index one past the tree"),
+        pytest.param(2**32 + 1, 4, id="an index that wraps to 1 in 32 bits"),
+        pytest.param(True, 4, id="an index that is a flag"),
+        pytest.param(1.0, 4, id="an index that is not an integer"),
+    ],
+)
+def test_verify_inclusion_answers_false_outside_the_tree(index: Any, tree_size: Any) -> None:
     leaves = [PINNED_D[i] for i in range(4)]
     root = merkle_sha2_256_root(leaves)
-    p = merkle_sha2_256_inclusion_proof(leaves, 0)
-    with pytest.raises(MerkleError):
-        merkle_sha2_256_verify_inclusion(PINNED_D[0], 4, 4, p, root)
-    with pytest.raises(MerkleError):
-        merkle_sha2_256_verify_inclusion(PINNED_D[0], -1, 4, p, root)
-
-
-def test_verify_inclusion_raises_on_non_integer_range_inputs() -> None:
-    root = merkle_sha2_256_root([PINNED_D[0]])
-    with pytest.raises(MerkleError):
-        merkle_sha2_256_verify_inclusion(PINNED_D[0], True, 1, [], root)  # bool is not int here
-    with pytest.raises(MerkleError):
-        merkle_sha2_256_verify_inclusion(PINNED_D[0], 0, "1", [], root)  # type: ignore[arg-type]
+    proof = merkle_sha2_256_inclusion_proof(leaves, 1)
+    assert merkle_sha2_256_verify_inclusion(PINNED_D[1], 1, 4, proof, root) is True
+    assert merkle_sha2_256_verify_inclusion(PINNED_D[1], index, tree_size, proof, root) is False
 
 
 def test_inclusion_proof_raises_on_tree_size_above_32_bits() -> None:

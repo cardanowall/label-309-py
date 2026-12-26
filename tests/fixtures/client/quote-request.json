@@ -1,0 +1,11 @@
+{
+  "description": "The body of a quote request for the files a publish stores. 'files' lists runs of equal files as [size in bytes, how many], in order. 'file_bytes_total' is the sum of all sizes. A gateway takes a bare total for one file, so 'file_sizes' (every size, in the same order) is sent only when there are several files; more than 500 are not listed, and the total then prices them as one file. 'lists_sizes' says whether the body carries 'file_sizes'; when it does not, the member is absent. 'record_bytes' and 'recipient_count' are sent as given.",
+  "cases": [
+    { "name": "a record that stores nothing", "files": [], "file_bytes_total": 0, "lists_sizes": false },
+    { "name": "one file", "files": [[1048576, 1]], "file_bytes_total": 1048576, "lists_sizes": false },
+    { "name": "two files", "files": [[90000, 1], [300, 1]], "file_bytes_total": 90300, "lists_sizes": true },
+    { "name": "an empty file among others", "files": [[10, 1], [0, 1], [20, 1]], "file_bytes_total": 30, "lists_sizes": true },
+    { "name": "as many files as may be listed", "files": [[100, 499], [7, 1]], "file_bytes_total": 49907, "lists_sizes": true },
+    { "name": "one file more", "files": [[100, 500], [7, 1]], "file_bytes_total": 50007, "lists_sizes": false }
+  ]
+}

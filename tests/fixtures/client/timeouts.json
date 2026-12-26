@@ -1,0 +1,59 @@
+{
+  "description": "Request time limits in milliseconds under the default options (60000 for a request, 330000 for a storing request), by body or session size in bytes. Integer arithmetic, rounded down.",
+  "vectors": [
+    {
+      "bytes": 0,
+      "chunk_put_ms": 60000,
+      "single_shot_ms": 330000,
+      "complete_ms": 330000
+    },
+    {
+      "bytes": 1,
+      "chunk_put_ms": 60000,
+      "single_shot_ms": 330000,
+      "complete_ms": 330000
+    },
+    {
+      "bytes": 64,
+      "chunk_put_ms": 60000,
+      "single_shot_ms": 330000,
+      "complete_ms": 330000
+    },
+    {
+      "bytes": 65,
+      "chunk_put_ms": 60000,
+      "single_shot_ms": 330000,
+      "complete_ms": 330000
+    },
+    {
+      "bytes": 65535,
+      "chunk_put_ms": 60999,
+      "single_shot_ms": 330999,
+      "complete_ms": 330001
+    },
+    {
+      "bytes": 65536,
+      "chunk_put_ms": 61000,
+      "single_shot_ms": 331000,
+      "complete_ms": 330001
+    },
+    {
+      "bytes": 1000000,
+      "chunk_put_ms": 75258,
+      "single_shot_ms": 345258,
+      "complete_ms": 330029
+    },
+    {
+      "bytes": 50331648,
+      "chunk_put_ms": 828000,
+      "single_shot_ms": 1098000,
+      "complete_ms": 331500
+    },
+    {
+      "bytes": 5368709120,
+      "chunk_put_ms": 81980000,
+      "single_shot_ms": 82250000,
+      "complete_ms": 490000
+    }
+  ]
+}

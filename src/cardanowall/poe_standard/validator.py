@@ -47,13 +47,18 @@ from cardanowall._crypto.cose_sign1 import CoseVerifyError, decode_cose_sign1
 # validator and the unwrap layer default to identical thresholds. Both are
 # deployment-pinned reference values, not wire fields — the validate() options
 # override them per deployment.
-from cardanowall._crypto.sealed_poe import MAX_DECODED_ENVELOPE_BYTES, MAX_SLOTS
+from cardanowall._crypto.sealed_poe import (
+    MAX_DECODED_ENVELOPE_BYTES,
+    MAX_SLOTS,
+    PASSPHRASE_ARGON2_CEILING,
+    Argon2idParams,
+)
 
-from .cid_profile import is_valid_cid
+from .cid_profile import parse_cid
 from .error_codes import SEVERITY, ErrorCode, Severity, error_code_registry_index
+from .quote import quote_for_message
 from .schema import (
     TOP_LEVEL_BASE_KEYS,
-    Argon2Params,
     PoeRecord,
     is_extension_key,
 )
@@ -85,8 +90,8 @@ AEAD_NONCE_LENGTHS: Final[dict[str, int]] = {"chacha20-poly1305-stream64k": 24}
 # The token delimiters keep authenticated AEADs (`aes-256-gcm`,
 # `chacha20-poly1305-stream64k`) from matching.
 UNAUTHENTICATED_CIPHER_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|[-_])(?:cbc|ctr|ecb|cfb|ofb)(?:[-_]|$)|^(?:rc4|des|3des)(?:[-_]|$)",
-    re.IGNORECASE,
+    r"(?:\A|[-_])(?:cbc|ctr|ecb|cfb|ofb)(?:[-_]|\Z)|\A(?:rc4|des|3des)(?:[-_]|\Z)",
+    re.IGNORECASE | re.ASCII,
 )
 
 # KEM registry, expressed as a per-KEM slot DESCRIPTOR. Each registered KEM
@@ -158,17 +163,6 @@ _ARGON2_FLOORS: Final[dict[str, int]] = {"m": 65_536, "t": 3, "p": 1}
 
 ValidatorRole = Literal["public", "recipient_or_strict"]
 
-# The reference deployment ceiling on Argon2id work factors — a verifier-side
-# denial-of-service backstop (a 64 GiB `m` must not be able to stall a
-# decrypt-on-paste consumer), enforced by default and distinct from the
-# normative floors. Ceilings are deployment policy, not a wire rule: override
-# per deployment, or pass `passphrase_params_ceiling=None` to disable.
-DEFAULT_PASSPHRASE_PARAMS_CEILING: Final[Argon2Params] = {
-    "m": 2_097_152,  # KiB = 2 GiB
-    "t": 16,
-    "p": 8,
-}
-
 _EMPTY_EXTENSION_SET: Final[frozenset[str]] = frozenset()
 
 
@@ -178,7 +172,7 @@ class _ResolvedOptions:
     role: ValidatorRole
     max_slots: int
     max_enc_envelope_bytes: int
-    passphrase_params_ceiling: Argon2Params | None
+    passphrase_params_ceiling: Argon2idParams | None
 
 
 # =============================================================================
@@ -239,7 +233,7 @@ def validate(
     role: ValidatorRole = "public",
     max_slots: int = MAX_SLOTS,
     max_enc_envelope_bytes: int = MAX_DECODED_ENVELOPE_BYTES,
-    passphrase_params_ceiling: Argon2Params | None = DEFAULT_PASSPHRASE_PARAMS_CEILING,
+    passphrase_params_ceiling: Argon2idParams | None = PASSPHRASE_ARGON2_CEILING,
 ) -> ValidateResult:
     """Structurally validate one Label 309 record body.
 
@@ -261,8 +255,10 @@ def validate(
       (reference bound 65536), measured by canonically re-encoding the
       decoded ``enc`` subtree.
     - ``passphrase_params_ceiling`` — upper policy ceiling on Argon2id
-      parameters (``ENC_PASSPHRASE_PARAMS_EXCEED_POLICY``). Defaults to
-      :data:`DEFAULT_PASSPHRASE_PARAMS_CEILING`; ``None`` disables it.
+      parameters (``ENC_PASSPHRASE_PARAMS_EXCEED_POLICY``), a denial-of-service
+      backstop distinct from the normative floors. Defaults to the reference
+      ceiling that sealing and opening enforce, ``PASSPHRASE_ARGON2_CEILING``;
+      ``None`` disables it.
     """
     opts = _ResolvedOptions(
         supported_critical_extensions=(
@@ -289,27 +285,20 @@ def validate(
             issues=(_issue("MALFORMED_CBOR", (), f"cbor decode failed: {cause}"),),
         )
 
-    # Step 2 pre-guard — non-text map keys. Every map at a typed grammar
-    # position is text-keyed; a map carrying any non-text key cannot be read
-    # by the field schema at all, so the violation is detected here and
-    # attributed at the containing map as SCHEMA_TYPE_MISMATCH, foreclosing
-    # the parse the same way any other unparseable shape does.
-    non_text_key_issues = _collect_non_text_key_map_issues(decoded)
-    if non_text_key_issues:
-        return ValidateFail(ok=False, issues=tuple(_sort_issues(non_text_key_issues)))
-
-    # Step 2 — schema parse. A failed parse forecloses the domain pass (there
-    # is no typed record to walk); its issues are emitted sorted.
-    schema_issues = _schema_parse(decoded)
-    if schema_issues:
-        return ValidateFail(ok=False, issues=tuple(_sort_issues(schema_issues)))
+    # Step 2 — schema parse. An entry or an envelope of the wrong shape is
+    # reported for its shape alone; everything else is still checked.
+    issues: list[ValidationIssue] = []
+    record_map = _schema_parse(decoded, issues)
+    if record_map is None:
+        return ValidateFail(ok=False, issues=tuple(issues))
+    entries = {
+        field: _well_shaped_entries(record_map, field, issues)
+        for field in ("items", "merkle", "sigs")
+    }
 
     # Step 3 — domain checks. Issues of every severity are collected together;
     # no error-severity issue stops the walk.
-    record_map = cast("dict[str, object]", decoded)
-    issues: list[ValidationIssue] = []
-
-    _check_content_commitment_presence(record_map, issues)
+    _check_cardinality(record_map, issues)
 
     # `crit[]` shape rules run before the per-entry support check.
     _check_crit(record_map, opts.supported_critical_extensions, issues)
@@ -319,32 +308,22 @@ def validate(
     for key in record_map:
         if key in TOP_LEVEL_BASE_KEYS or is_extension_key(key):
             continue
-        issues.append(_issue("SCHEMA_UNKNOWN_FIELD", (key,), f"unknown top-level field: {key}"))
-
-    items = record_map.get("items")
-    if isinstance(items, list):
-        for i, item in enumerate(items):
-            item_map = cast("dict[str, object]", item)
-            _check_item_hashes(item_map, i, issues)
-            uris = item_map.get("uris")
-            if uris is not None:
-                _check_uris(cast("list[object]", uris), ("items", i, "uris"), issues)
-            if "enc" in item_map:
-                _check_item_enc(item_map, i, opts, issues)
-
-    merkle = record_map.get("merkle")
-    if isinstance(merkle, list):
-        for i, commit in enumerate(merkle):
-            _check_merkle_commit(cast("dict[str, object]", commit), i, issues)
-
-    sigs = record_map.get("sigs")
-    if isinstance(sigs, list):
-        if len(sigs) == 0:
-            issues.append(
-                _issue("SCHEMA_TYPE_MISMATCH", ("sigs",), "sigs[] must be non-empty when present")
+        issues.append(
+            _issue(
+                "SCHEMA_UNKNOWN_FIELD", (key,), f"unknown top-level field: {quote_for_message(key)}"
             )
-        for i, entry in enumerate(sigs):
-            _check_sig_entry(cast("dict[str, object]", entry), i, issues)
+        )
+
+    for i, item in entries["items"]:
+        _check_item_hashes(item, i, issues)
+        if "uris" in item:
+            _check_uris(cast("list[object]", item["uris"]), ("items", i, "uris"), issues)
+        if "enc" in item:
+            _check_item_enc(item, i, opts, issues)
+    for i, commit in entries["merkle"]:
+        _check_merkle_commit(commit, i, issues)
+    for i, entry in entries["sigs"]:
+        _check_sig_entry(entry, i, issues)
 
     # Step 4 — result emission. The full issue list is sorted once (path
     # segment-wise, registry-order tie-break); the record is valid iff no
@@ -408,59 +387,6 @@ def _sort_issues(issues: list[ValidationIssue]) -> list[ValidationIssue]:
 
 
 # =============================================================================
-# Step 2 pre-guard — non-text map keys at the typed grammar positions
-# =============================================================================
-#
-# Walks the positions reachable from the record root: the root map, each
-# `items[i]` / `merkle[i]` / `sigs[i]` entry, and the `hashes` / `enc` maps
-# inside an item. Positions inside extension values are deliberately NOT
-# walked — extension values admit any CBOR value the canonical profile
-# allows, integer-keyed maps included. The interior of a supported `enc`
-# envelope is scanned by the envelope dispatch itself (the opaque reading
-# likewise admits arbitrary extension values).
-
-_NON_TEXT_KEY_MESSAGE: Final[str] = (
-    "CBOR map carries a non-text key where a text-keyed map is required"
-)
-
-
-def _has_non_text_key(value: object) -> bool:
-    return isinstance(value, dict) and any(
-        not isinstance(k, str) for k in cast("dict[object, object]", value)
-    )
-
-
-def _collect_non_text_key_map_issues(decoded: object) -> list[ValidationIssue]:
-    issues: list[ValidationIssue] = []
-
-    def flag(path: _Path) -> None:
-        issues.append(_issue("SCHEMA_TYPE_MISMATCH", path, _NON_TEXT_KEY_MESSAGE))
-
-    if _has_non_text_key(decoded):
-        flag(())
-        return issues
-    if not isinstance(decoded, dict):
-        return issues
-    record = cast("dict[str, object]", decoded)
-    for field in ("items", "merkle", "sigs"):
-        entries = record.get(field)
-        if not isinstance(entries, list):
-            continue
-        for i, entry in enumerate(entries):
-            if _has_non_text_key(entry):
-                flag((field, i))
-                continue
-            if field != "items" or not isinstance(entry, dict):
-                continue
-            item = cast("dict[str, object]", entry)
-            if _has_non_text_key(item.get("hashes")):
-                flag((field, i, "hashes"))
-            if _has_non_text_key(item.get("enc")):
-                flag((field, i, "enc"))
-    return issues
-
-
-# =============================================================================
 # Step 2 — schema parse (the closed per-field shape gate)
 # =============================================================================
 #
@@ -475,6 +401,52 @@ def _collect_non_text_key_map_issues(decoded: object) -> list[ValidationIssue]:
 # schema mismatch. `enc` is NOT parsed here — the envelope is a union whose
 # disposition (typed scheme-1 vs opaque) depends on identifier support, so
 # the domain pass dispatches it.
+#
+# CBOR null is a value, not a spelling of "absent": an optional field that holds
+# it is present with the wrong type.
+
+
+def _text_keyed_map(
+    value: object,
+    path: _Path,
+    issues: list[ValidationIssue],
+    message: str,
+    code: ErrorCode = "SCHEMA_TYPE_MISMATCH",
+) -> dict[str, object] | None:
+    """The map at a typed grammar position, or ``None`` after reporting why it is
+    not one. A map with any non-text key has no readable fields, so it is one
+    issue at its own position. Extension values and opaque envelopes admit any
+    CBOR value and never come through here."""
+    if not isinstance(value, dict):
+        issues.append(_issue(code, path, message))
+        return None
+    if any(not isinstance(key, str) for key in cast("dict[object, object]", value)):
+        issues.append(
+            _issue(
+                "SCHEMA_TYPE_MISMATCH",
+                path,
+                "CBOR map carries a non-text key where a text-keyed map is required",
+            )
+        )
+        return None
+    return cast("dict[str, object]", value)
+
+
+def _well_shaped_entries(
+    record: dict[str, object], field: str, schema_issues: list[ValidationIssue]
+) -> list[tuple[int, dict[str, object]]]:
+    """The entries of an array field in which the schema parse found nothing."""
+    entries = record.get(field)
+    if not isinstance(entries, list):
+        return []
+    misshapen = {
+        issue.path[1] for issue in schema_issues if issue.path[:1] == (field,) and issue.path[1:]
+    }
+    return [
+        (i, cast("dict[str, object]", entry))
+        for i, entry in enumerate(entries)
+        if i not in misshapen
+    ]
 
 
 def _is_uint(value: object) -> bool:
@@ -484,12 +456,11 @@ def _is_uint(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _schema_parse(decoded: object) -> list[ValidationIssue]:
-    issues: list[ValidationIssue] = []
-    if not isinstance(decoded, dict):
-        issues.append(_issue("SCHEMA_TYPE_MISMATCH", (), "top-level value must be a CBOR map"))
-        return issues
-    record = cast("dict[str, object]", decoded)
+def _schema_parse(decoded: object, issues: list[ValidationIssue]) -> dict[str, object] | None:
+    """Collect every shape issue; the record itself, or ``None`` when it is no map."""
+    record = _text_keyed_map(decoded, (), issues, "top-level value must be a CBOR map")
+    if record is None:
+        return None
 
     if "v" not in record:
         issues.append(_issue("SCHEMA_MISSING_REQUIRED", ("v",), "missing required field 'v'"))
@@ -500,24 +471,24 @@ def _schema_parse(decoded: object) -> list[ValidationIssue]:
                 _issue("SCHEMA_INVALID_LITERAL", ("v",), "v must be the unsigned integer 1")
             )
 
-    items = record.get("items")
-    if items is not None:
+    if "items" in record:
+        items = record["items"]
         if not isinstance(items, list):
             issues.append(_issue("SCHEMA_TYPE_MISMATCH", ("items",), "items must be an array"))
         else:
             for i, item in enumerate(items):
                 _schema_parse_item(item, ("items", i), issues)
 
-    merkle = record.get("merkle")
-    if merkle is not None:
+    if "merkle" in record:
+        merkle = record["merkle"]
         if not isinstance(merkle, list):
             issues.append(_issue("SCHEMA_TYPE_MISMATCH", ("merkle",), "merkle must be an array"))
         else:
             for i, commit in enumerate(merkle):
                 _schema_parse_merkle_commit(commit, ("merkle", i), issues)
 
-    supersedes = record.get("supersedes")
-    if supersedes is not None:
+    if "supersedes" in record:
+        supersedes = record["supersedes"]
         if not isinstance(supersedes, bytes):
             issues.append(
                 _issue(
@@ -535,16 +506,16 @@ def _schema_parse(decoded: object) -> list[ValidationIssue]:
                 )
             )
 
-    sigs = record.get("sigs")
-    if sigs is not None:
+    if "sigs" in record:
+        sigs = record["sigs"]
         if not isinstance(sigs, list):
             issues.append(_issue("SCHEMA_TYPE_MISMATCH", ("sigs",), "sigs must be an array"))
         else:
             for i, entry in enumerate(sigs):
                 _schema_parse_sig_entry(entry, ("sigs", i), issues)
 
-    crit = record.get("crit")
-    if crit is not None:
+    if "crit" in record:
+        crit = record["crit"]
         if not isinstance(crit, list):
             issues.append(_issue("SCHEMA_TYPE_MISMATCH", ("crit",), "crit must be an array"))
         else:
@@ -558,14 +529,13 @@ def _schema_parse(decoded: object) -> list[ValidationIssue]:
                         )
                     )
 
-    return issues
+    return record
 
 
 def _schema_parse_item(item: object, path: _Path, issues: list[ValidationIssue]) -> None:
-    if not isinstance(item, dict):
-        issues.append(_issue("SCHEMA_TYPE_MISMATCH", path, "item entry must be a CBOR map"))
+    item_map = _text_keyed_map(item, path, issues, "item entry must be a CBOR map")
+    if item_map is None:
         return
-    item_map = cast("dict[str, object]", item)
 
     # items[i] is a CLOSED map {hashes, ? uris, ? enc}.
     for key in item_map:
@@ -574,7 +544,7 @@ def _schema_parse_item(item: object, path: _Path, issues: list[ValidationIssue])
                 _issue(
                     "SCHEMA_UNKNOWN_FIELD",
                     (*path, key),
-                    f"unrecognized key '{key}' in a closed map",
+                    f"unrecognized key {quote_for_message(key)} in a closed map",
                 )
             )
 
@@ -583,25 +553,21 @@ def _schema_parse_item(item: object, path: _Path, issues: list[ValidationIssue])
             _issue("SCHEMA_MISSING_REQUIRED", (*path, "hashes"), "item.hashes is required")
         )
     else:
-        hashes = item_map["hashes"]
-        if not isinstance(hashes, dict):
-            issues.append(
-                _issue("SCHEMA_TYPE_MISMATCH", (*path, "hashes"), "hashes must be a CBOR map")
-            )
-        else:
-            for alg, digest in cast("dict[str, object]", hashes).items():
-                if not isinstance(digest, bytes):
-                    issues.append(
-                        _issue(
-                            "SCHEMA_TYPE_MISMATCH",
-                            (*path, "hashes", alg),
-                            f"hashes['{alg}'] must be a CBOR byte string",
-                        )
+        hashes = _text_keyed_map(
+            item_map["hashes"], (*path, "hashes"), issues, "hashes must be a CBOR map"
+        )
+        for alg, digest in (hashes or {}).items():
+            if not isinstance(digest, bytes):
+                issues.append(
+                    _issue(
+                        "SCHEMA_TYPE_MISMATCH",
+                        (*path, "hashes", alg),
+                        f"hashes[{quote_for_message(alg)}] must be a CBOR byte string",
                     )
+                )
 
-    uris = item_map.get("uris")
-    if uris is not None:
-        _schema_parse_uris(uris, (*path, "uris"), issues)
+    if "uris" in item_map:
+        _schema_parse_uris(item_map["uris"], (*path, "uris"), issues)
 
     # `enc` is captured untyped: the envelope union is dispatched by the
     # domain pass on identifier support, never by shape success here.
@@ -623,10 +589,9 @@ def _schema_parse_uris(uris: object, path: _Path, issues: list[ValidationIssue])
 
 
 def _schema_parse_merkle_commit(commit: object, path: _Path, issues: list[ValidationIssue]) -> None:
-    if not isinstance(commit, dict):
-        issues.append(_issue("SCHEMA_TYPE_MISMATCH", path, "merkle entry must be a CBOR map"))
+    commit_map = _text_keyed_map(commit, path, issues, "merkle entry must be a CBOR map")
+    if commit_map is None:
         return
-    commit_map = cast("dict[str, object]", commit)
 
     for key in commit_map:
         if key not in ("alg", "root", "leaf_count", "uris"):
@@ -634,7 +599,7 @@ def _schema_parse_merkle_commit(commit: object, path: _Path, issues: list[Valida
                 _issue(
                     "SCHEMA_UNKNOWN_FIELD",
                     (*path, key),
-                    f"unrecognized key '{key}' in a closed map",
+                    f"unrecognized key {quote_for_message(key)} in a closed map",
                 )
             )
 
@@ -683,25 +648,23 @@ def _schema_parse_merkle_commit(commit: object, path: _Path, issues: list[Valida
             )
         )
 
-    uris = commit_map.get("uris")
-    if uris is not None:
-        _schema_parse_uris(uris, (*path, "uris"), issues)
+    if "uris" in commit_map:
+        _schema_parse_uris(commit_map["uris"], (*path, "uris"), issues)
 
 
 def _schema_parse_sig_entry(entry: object, path: _Path, issues: list[ValidationIssue]) -> None:
     # The sig-entry closed-map rule owns every shape violation inside a
     # `sigs[i]` entry: a non-map entry, a missing/`non-bstr` `cose_sign1`, a
     # non-bstr `cose_key`, and any stray key all carry SIG_ENTRY_INVALID_SHAPE.
-    if not isinstance(entry, dict):
-        issues.append(
-            _issue(
-                "SIG_ENTRY_INVALID_SHAPE",
-                path,
-                "each sigs entry must be a CBOR map { cose_sign1, ? cose_key }",
-            )
-        )
+    entry_map = _text_keyed_map(
+        entry,
+        path,
+        issues,
+        "each sigs entry must be a CBOR map { cose_sign1, ? cose_key }",
+        "SIG_ENTRY_INVALID_SHAPE",
+    )
+    if entry_map is None:
         return
-    entry_map = cast("dict[str, object]", entry)
 
     for key in entry_map:
         if key not in ("cose_sign1", "cose_key"):
@@ -709,7 +672,7 @@ def _schema_parse_sig_entry(entry: object, path: _Path, issues: list[ValidationI
                 _issue(
                     "SIG_ENTRY_INVALID_SHAPE",
                     (*path, key),
-                    f"unrecognized key '{key}' in a closed map",
+                    f"unrecognized key {quote_for_message(key)} in a closed map",
                 )
             )
 
@@ -730,8 +693,7 @@ def _schema_parse_sig_entry(entry: object, path: _Path, issues: list[ValidationI
             )
         )
 
-    cose_key = entry_map.get("cose_key")
-    if cose_key is not None and not isinstance(cose_key, bytes):
+    if "cose_key" in entry_map and not isinstance(entry_map["cose_key"], bytes):
         issues.append(
             _issue(
                 "SIG_ENTRY_INVALID_SHAPE",
@@ -746,18 +708,14 @@ def _schema_parse_sig_entry(entry: object, path: _Path, issues: list[ValidationI
 # =============================================================================
 
 
-def _check_content_commitment_presence(
-    record: dict[str, object], issues: list[ValidationIssue]
-) -> None:
-    # Content-commitment rule: a record MUST carry at least one of `items[]`
-    # or `merkle[]` non-empty (SCHEMA_EMPTY_RECORD when both are empty or
-    # absent). When exactly one of them is present-but-empty beside a
-    # non-empty sibling, the empty array itself violates its `1*` cardinality.
-    items = record.get("items")
-    merkle = record.get("merkle")
-    items_len = len(items) if isinstance(items, list) else 0
-    merkle_len = len(merkle) if isinstance(merkle, list) else 0
-    if items_len == 0 and merkle_len == 0:
+def _check_cardinality(record: dict[str, object], issues: list[ValidationIssue]) -> None:
+    # A record commits to at least one item or Merkle root (SCHEMA_EMPTY_RECORD at
+    # the root otherwise), and an array that is present is not empty. A record that
+    # commits to nothing is reported once, not again at its empty arrays. A field
+    # that is no array has no count to check.
+    empty = [field for field in ("items", "merkle", "sigs") if record.get(field) == []]
+    commits_to_nothing = all(field not in record or field in empty for field in ("items", "merkle"))
+    if commits_to_nothing:
         issues.append(
             _issue(
                 "SCHEMA_EMPTY_RECORD",
@@ -765,15 +723,13 @@ def _check_content_commitment_presence(
                 "record must carry at least one of items[] or merkle[] non-empty",
             )
         )
-        return
-    if isinstance(items, list) and items_len == 0:
-        issues.append(
-            _issue("SCHEMA_TYPE_MISMATCH", ("items",), "items[] must be non-empty when present")
-        )
-    if isinstance(merkle, list) and merkle_len == 0:
-        issues.append(
-            _issue("SCHEMA_TYPE_MISMATCH", ("merkle",), "merkle[] must be non-empty when present")
-        )
+    for field in empty:
+        if field == "sigs" or not commits_to_nothing:
+            issues.append(
+                _issue(
+                    "SCHEMA_TYPE_MISMATCH", (field,), f"{field}[] must be non-empty when present"
+                )
+            )
 
 
 def _check_item_hashes(item: dict[str, object], idx: int, issues: list[ValidationIssue]) -> None:
@@ -794,7 +750,7 @@ def _check_item_hashes(item: dict[str, object], idx: int, issues: list[Validatio
                 _issue(
                     "UNSUPPORTED_HASH_ALG",
                     ("items", idx, "hashes", alg),
-                    f"unknown hash alg: {alg}",
+                    f"unknown hash alg: {quote_for_message(alg)}",
                 )
             )
             continue
@@ -859,11 +815,13 @@ def fetch_set_uri_rejection(uri: str) -> str | None:
             "(43-char base64url txid, no path/query/fragment)"
         )
     if scheme == "ipfs":
-        # Full offline CID parse (not a prefix heuristic).
-        cid = rest.split("/", 1)[0]
-        if is_valid_cid(cid):
-            return None
-        return "ipfs:// URI is not a valid CID under the Label 309 profile"
+        authority, slash, _ = rest.partition("/")
+        cid = parse_cid(authority)
+        if cid is None:
+            return "ipfs:// URI is not a valid CID under the Label 309 profile"
+        if cid.version == 0 and slash:
+            return "a CIDv0 takes no path under the Label 309 profile; write the CID as CIDv1"
+        return None
     return "unsupported URI scheme; v1 PoE URI set is {ar://, ipfs://}"
 
 
@@ -951,13 +909,10 @@ def _check_item_enc(
             )
         )
 
-    # The pre-guard has already rejected an `enc` map carrying non-text keys,
-    # so a well-typed envelope arrives here as a text-keyed map.
     raw_enc = item["enc"]
-    if not isinstance(raw_enc, dict):
-        issues.append(_issue("SCHEMA_TYPE_MISMATCH", enc_path, "enc must be a CBOR map"))
+    enc = _text_keyed_map(raw_enc, enc_path, issues, "enc must be a CBOR map")
+    if enc is None:
         return
-    enc = cast("dict[str, object]", raw_enc)
 
     # Decoded-envelope byte resource bound — a generic decode limit that
     # applies in every reading, opaque included. Canonical decode → canonical
@@ -999,7 +954,7 @@ def _check_item_enc(
             _issue(
                 "UNAUTHENTICATED_CIPHER_FORBIDDEN",
                 (*enc_path, "aead"),
-                f"'{aead}' is an unauthenticated cipher; "
+                f"{quote_for_message(aead)} is an unauthenticated cipher; "
                 "Label 309 mandates an authenticated (AEAD) cipher",
             )
         )
@@ -1021,7 +976,9 @@ def _check_item_enc(
         # Degrade to opaque: the envelope is bounded metadata only. No shape,
         # length, nonce, slot, or key-path rule may be applied against an
         # unknown identifier.
-        named = ", ".join(f"{field}={identifier}" for field, _, identifier in unsupported)
+        named = ", ".join(
+            f"{field}={quote_for_message(identifier)}" for field, _, identifier in unsupported
+        )
         message = (
             f"envelope uses identifiers this implementation does not support ({named}); "
             "the envelope is opaque and only the content-hash claim is validated"
@@ -1033,52 +990,20 @@ def _check_item_enc(
                     _issue(
                         code,
                         (*enc_path, field),
-                        f"enc.{field} '{identifier}' is not supported",
+                        f"enc.{field} {quote_for_message(identifier)} is not supported",
                     )
                 )
         else:
             issues.append(_issue("ENC_UNSUPPORTED", enc_path, message, severity="info"))
         return
 
-    # Fully supported identifiers → the typed scheme-1 pass is mandatory.
-    # Non-text-key maps inside the typed envelope (a slot, the passphrase
-    # block, its params) are rejected first, at the containing map — the same
-    # pre-guard rule the record level applies, scoped here because only the
-    # typed reading constrains the envelope interior.
-    internal_map_issues = _enc_internal_non_text_key_issues(enc, enc_path)
-    if internal_map_issues:
-        issues.extend(internal_map_issues)
-        return
+    # Fully supported identifiers → the typed scheme-1 pass is mandatory. An
+    # envelope that fails its shape is not judged further.
     typed_issues = _enc_scheme1_schema_issues(enc, enc_path)
     if typed_issues:
         issues.extend(typed_issues)
         return
     _check_scheme1_envelope(enc, enc_path, opts, issues)
-
-
-def _enc_internal_non_text_key_issues(
-    enc: dict[str, object], enc_path: _Path
-) -> list[ValidationIssue]:
-    # Non-text-key maps at the typed envelope's interior positions: each
-    # slot, the passphrase block, and its `params` map.
-    issues: list[ValidationIssue] = []
-
-    def flag(path: _Path) -> None:
-        issues.append(_issue("SCHEMA_TYPE_MISMATCH", path, _NON_TEXT_KEY_MESSAGE))
-
-    slots = enc.get("slots")
-    if isinstance(slots, list):
-        for i, slot in enumerate(slots):
-            if _has_non_text_key(slot):
-                flag((*enc_path, "slots", i))
-    passphrase = enc.get("passphrase")
-    if _has_non_text_key(passphrase):
-        flag((*enc_path, "passphrase"))
-    elif isinstance(passphrase, dict):
-        params = cast("dict[str, object]", passphrase).get("params")
-        if _has_non_text_key(params):
-            flag((*enc_path, "passphrase", "params"))
-    return issues
 
 
 def _enc_scheme1_schema_issues(enc: dict[str, object], enc_path: _Path) -> list[ValidationIssue]:
@@ -1097,7 +1022,7 @@ def _enc_scheme1_schema_issues(enc: dict[str, object], enc_path: _Path) -> list[
                 _issue(
                     "SCHEMA_UNKNOWN_FIELD",
                     (*enc_path, key),
-                    f"unrecognized key '{key}' in a closed map",
+                    f"unrecognized key {quote_for_message(key)} in a closed map",
                 )
             )
 
@@ -1126,14 +1051,13 @@ def _enc_scheme1_schema_issues(enc: dict[str, object], enc_path: _Path) -> list[
             )
         )
 
-    kem = enc.get("kem")
-    if kem is not None and not isinstance(kem, str):
+    if "kem" in enc and not isinstance(enc["kem"], str):
         issues.append(
             _issue("SCHEMA_TYPE_MISMATCH", (*enc_path, "kem"), "enc.kem must be a text string")
         )
 
-    slots = enc.get("slots")
-    if slots is not None:
+    if "slots" in enc:
+        slots = enc["slots"]
         if not isinstance(slots, list):
             issues.append(
                 _issue("SCHEMA_TYPE_MISMATCH", (*enc_path, "slots"), "enc.slots must be an array")
@@ -1141,14 +1065,13 @@ def _enc_scheme1_schema_issues(enc: dict[str, object], enc_path: _Path) -> list[
         else:
             for i, slot in enumerate(slots):
                 slot_path: _Path = (*enc_path, "slots", i)
-                if not isinstance(slot, dict):
-                    issues.append(
-                        _issue("ENC_SLOT_INVALID_SHAPE", slot_path, "a slot must be a CBOR map")
-                    )
+                slot_map = _text_keyed_map(
+                    slot, slot_path, issues, "a slot must be a CBOR map", "ENC_SLOT_INVALID_SHAPE"
+                )
+                if slot_map is None:
                     continue
                 for field in ("epk", "kem_ct", "wrap"):
-                    value = cast("dict[str, object]", slot).get(field)
-                    if value is not None and not isinstance(value, bytes):
+                    if field in slot_map and not isinstance(slot_map[field], bytes):
                         issues.append(
                             _issue(
                                 "ENC_SLOT_INVALID_SHAPE",
@@ -1157,8 +1080,8 @@ def _enc_scheme1_schema_issues(enc: dict[str, object], enc_path: _Path) -> list[
                             )
                         )
 
-    slots_mac = enc.get("slots_mac")
-    if slots_mac is not None:
+    if "slots_mac" in enc:
+        slots_mac = enc["slots_mac"]
         if not isinstance(slots_mac, bytes):
             issues.append(
                 _issue(
@@ -1176,22 +1099,19 @@ def _enc_scheme1_schema_issues(enc: dict[str, object], enc_path: _Path) -> list[
                 )
             )
 
-    passphrase = enc.get("passphrase")
-    if passphrase is not None:
+    if "passphrase" in enc:
         pp_path: _Path = (*enc_path, "passphrase")
-        if not isinstance(passphrase, dict):
-            issues.append(
-                _issue("SCHEMA_TYPE_MISMATCH", pp_path, "enc.passphrase must be a CBOR map")
-            )
-        else:
-            pp = cast("dict[str, object]", passphrase)
+        pp = _text_keyed_map(
+            enc["passphrase"], pp_path, issues, "enc.passphrase must be a CBOR map"
+        )
+        if pp is not None:
             for key in pp:
                 if key not in _PASSPHRASE_KEYS:
                     issues.append(
                         _issue(
                             "SCHEMA_UNKNOWN_FIELD",
                             (*pp_path, key),
-                            f"unrecognized key '{key}' in a closed map",
+                            f"unrecognized key {quote_for_message(key)} in a closed map",
                         )
                     )
             if "alg" not in pp:
@@ -1252,13 +1172,12 @@ def _enc_scheme1_schema_issues(enc: dict[str, object], enc_path: _Path) -> list[
                         "passphrase.params is required",
                     )
                 )
-            elif not isinstance(pp["params"], dict):
-                issues.append(
-                    _issue(
-                        "SCHEMA_TYPE_MISMATCH",
-                        (*pp_path, "params"),
-                        "passphrase.params must be a CBOR map",
-                    )
+            else:
+                _text_keyed_map(
+                    pp["params"],
+                    (*pp_path, "params"),
+                    issues,
+                    "passphrase.params must be a CBOR map",
                 )
 
     return issues
@@ -1404,7 +1323,7 @@ def _check_slot_shape(
                 _issue(
                     "ENC_SLOT_INVALID_SHAPE",
                     (*slot_path, key),
-                    f"slot carries unexpected key '{key}'; "
+                    f"slot carries unexpected key {quote_for_message(key)}; "
                     f"a slot is a 2-key map {{{descriptor.field}, wrap}}",
                 )
             )
@@ -1462,7 +1381,7 @@ def _check_passphrase_block(
             _issue(
                 "ENC_PASSPHRASE_ALG_UNSUPPORTED",
                 (*pp_path, "alg"),
-                f"unknown passphrase kdf alg: {alg}",
+                f"unknown passphrase kdf alg: {quote_for_message(alg)}",
             )
         )
         return  # no algorithm-specific params rule can apply
@@ -1476,7 +1395,7 @@ def _check_passphrase_block(
                 _issue(
                     "SCHEMA_UNKNOWN_FIELD",
                     (*params_path, key),
-                    f"unknown argon2id params field: {key}",
+                    f"unknown argon2id params field: {quote_for_message(key)}",
                 )
             )
 
@@ -1522,13 +1441,13 @@ def _check_passphrase_block(
                 )
             )
             continue
-        if ceiling is not None and num > ceiling[name]:
+        if ceiling is not None and num > getattr(ceiling, name):
             issues.append(
                 _issue(
                     "ENC_PASSPHRASE_PARAMS_EXCEED_POLICY",
                     (*params_path, name),
                     f"argon2id params.{name} = {num} exceeds "
-                    f"the deployment ceiling {ceiling[name]}",
+                    f"the deployment ceiling {getattr(ceiling, name)}",
                 )
             )
 
@@ -1548,7 +1467,7 @@ def _check_merkle_commit(
             _issue(
                 "UNSUPPORTED_MERKLE_COMMIT_ALG",
                 (*base_path, "alg"),
-                f"unknown merkle commitment alg: {alg}",
+                f"unknown merkle commitment alg: {quote_for_message(alg)}",
             )
         )
     else:
@@ -1593,21 +1512,28 @@ def _check_merkle_commit(
 # Record-level signature entries
 # =============================================================================
 
-# IANA-registered COSE_Key private-key-material labels (RFC 9052 §7.1). `-4`
-# is the private scalar `d` for OKP / EC2 keys; a private key on the public
-# permanent ledger is forbidden, so its presence is a hard structural error.
-COSE_KEY_PRIVATE_MATERIAL_LABELS: Final[frozenset[int]] = frozenset({-4})
+# The labels that hold private key material, by key type (label 1), from the
+# IANA COSE Key Type Parameters registry: RSA (3) carries the private exponent,
+# the primes and the CRT values under -3 to -12, a symmetric key (4) is its own
+# secret under -1, and an algorithm key pair (7) carries `priv` under -2. OKP
+# (1) and EC2 (2) carry the private scalar `d` under -4.
+_PRIVATE_KEY_LABELS_BY_KTY: Final[dict[int, tuple[int, ...]]] = {
+    3: (-3, -4, -5, -6, -7, -8, -9, -10, -11, -12),
+    4: (-1,),
+    7: (-2,),
+}
 
 
 def _check_sig_entry(entry: dict[str, object], idx: int, issues: list[ValidationIssue]) -> None:
-    # Path-2 `cose_key` private-material guard runs FIRST: a leaked private
-    # scalar must be named even when the COSE_Sign1 is also malformed.
-    cose_key = entry.get("cose_key")
-    if cose_key is not None:
-        key_issue = _inspect_cose_key(cast("bytes", cose_key), idx)
-        if key_issue is not None:
-            issues.append(key_issue)
+    # The `cose_key` checks that hold under any algorithm run FIRST: a leaked
+    # private scalar must be named even when the COSE_Sign1 is also malformed.
+    cose_key: dict[object, object] | None = None
+    if entry.get("cose_key") is not None:
+        inspected = _inspect_cose_key(cast("bytes", entry["cose_key"]), idx)
+        if isinstance(inspected, ValidationIssue):
+            issues.append(inspected)
             return
+        cose_key = inspected
 
     try:
         cose = decode_cose_sign1(cast("bytes", entry["cose_sign1"]))
@@ -1631,19 +1557,28 @@ def _check_sig_entry(entry: dict[str, object], idx: int, issues: list[Validation
         )
         return
 
-    # Signature-algorithm registry check (info severity — signatures are
-    # optional, so an unrecognised algorithm never fails the record alone).
+    # Signature-algorithm registry check (info severity: signatures are
+    # optional, so an unrecognised algorithm never fails the record alone). An
+    # absent `alg`, or one that is no integer, names no registered algorithm
+    # either.
     protected_header = cose["protected_header"]
     alg = protected_header.get(1) if isinstance(protected_header, dict) else None
-    if isinstance(alg, bool) or not isinstance(alg, int) or alg not in KNOWN_SIG_ALG_IDS:
+    if not _is_int(alg) or alg not in KNOWN_SIG_ALG_IDS:
         issues.append(
             _issue(
                 "SIGNATURE_UNSUPPORTED",
                 ("sigs", idx),
-                f"COSE_Sign1 protected alg {alg!r} not in {{-8, -19}}",
+                f"COSE_Sign1 protected alg ({_describe_label_value(alg)}) is not -8 or -19",
                 severity="info",
             )
         )
+    elif cose_key is not None:
+        # What an inline key must look like is the algorithm's business: the
+        # Ed25519 shape is asked only of a signature that names Ed25519.
+        key_issue = _inspect_ed25519_cose_key(cose_key, idx)
+        if key_issue is not None:
+            issues.append(key_issue)
+            return
 
     # Path-1 (32-byte protected-header `kid`) and path-2 (`cose_key` sidecar)
     # are mutually exclusive.
@@ -1659,15 +1594,51 @@ def _check_sig_entry(entry: dict[str, object], idx: int, issues: list[Validation
         )
 
 
-def _inspect_cose_key(key_bytes: bytes, i: int) -> ValidationIssue | None:
-    # COSE_Key inspector (path-2 `sigs[i].cose_key` blob). Two structural
-    # checks:
-    #   1. Private-material guard (FIRST). COSE_Key label `-4` (the private
-    #      scalar `d` for OKP / EC2 per RFC 9052 §7.1) → SIG_PRIVATE_KEY_LEAKED.
-    #      Publishing a private key on the permanent ledger is catastrophic
-    #      and irreversible, so this is a load-bearing producer-side preflight.
-    #   2. Positive-shape guard: `kty = 1` (OKP), `crv = 6` (Ed25519), and a
-    #      32-byte `-2` (x). Any failure → MALFORMED_SIG_COSE_SIGN1.
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_cose_label(value: object) -> bool:
+    return _is_int(value) or isinstance(value, str)
+
+
+# How a header or key value is named in a message: its kind, never its content.
+def _describe_label_value(value: object) -> str:
+    if value is None:
+        return "absent"
+    if isinstance(value, str):
+        return "a text identifier"
+    if isinstance(value, bytes):
+        return f"a {len(value)}-byte byte string"
+    if _is_int(value):
+        return str(value)
+    return type(value).__name__
+
+
+# Label -4 counts as private under every key type, also one that is absent,
+# unregistered or misshapen: a key that cannot be classified must not slip a
+# private scalar past the guard.
+def _private_key_label(key: dict[object, object]) -> int | None:
+    if -4 in key:
+        return -4
+    kty = key.get(1)
+    if _is_int(kty):
+        for label in _PRIVATE_KEY_LABELS_BY_KTY.get(cast("int", kty), ()):
+            if label in key:
+                return label
+    return None
+
+
+def _inspect_cose_key(key_bytes: bytes, i: int) -> dict[object, object] | ValidationIssue:
+    # COSE_Key inspector (path-2 `sigs[i].cose_key` blob): the checks that hold
+    # whatever algorithm the signature names. Returns the decoded key, or the
+    # issue that stops the entry.
+    #   1. Private-material guard (FIRST) → SIG_PRIVATE_KEY_LEAKED. Publishing
+    #      a private key on the permanent ledger is catastrophic and
+    #      irreversible, so this is a load-bearing producer-side preflight.
+    #   2. Well-formedness (RFC 9052 section 7): a map whose labels are
+    #      integers or text strings and that names its key type under label 1.
+    #      Any failure → MALFORMED_SIG_COSE_SIGN1.
     path: _Path = ("sigs", i, "cose_key")
     try:
         decoded = decode_canonical_cbor(key_bytes)
@@ -1678,43 +1649,68 @@ def _inspect_cose_key(key_bytes: bytes, i: int) -> ValidationIssue | None:
             f"sigs[{i}].cose_key failed to decode as cbor<COSE_Key>: {cause}",
         )
 
-    key_map = cast("dict[object, object]", decoded) if isinstance(decoded, dict) else {}
+    if not isinstance(decoded, dict):
+        return _issue(
+            "MALFORMED_SIG_COSE_SIGN1",
+            path,
+            f"sigs[{i}].cose_key must be a COSE_Key map with a kty (label 1)",
+        )
+    key = cast("dict[object, object]", decoded)
 
-    if any(
-        isinstance(label, int)
-        and not isinstance(label, bool)
-        and label in COSE_KEY_PRIVATE_MATERIAL_LABELS
-        for label in key_map
-    ):
+    private_label = _private_key_label(key)
+    if private_label is not None:
         return _issue(
             "SIG_PRIVATE_KEY_LEAKED",
             path,
-            "cose_key carries COSE_Key private-key material (label -4, the OKP/EC2 private "
-            "scalar d); publishing a private key on the permanent ledger is forbidden",
+            f"cose_key carries private key material (COSE_Key label {private_label}); "
+            "publishing a private key on the permanent ledger is forbidden",
         )
 
-    kty = key_map.get(1)
-    if kty != 1 or isinstance(kty, bool):
+    if not all(_is_cose_label(label) for label in key):
         return _issue(
             "MALFORMED_SIG_COSE_SIGN1",
             path,
-            f"sigs[{i}].cose_key COSE_Key kty (label 1) must be 1 (OKP); got {kty!r}",
+            f"sigs[{i}].cose_key COSE_Key labels must be integers or text strings",
         )
-    crv = key_map.get(-1)
-    if crv != 6 or isinstance(crv, bool):
+    if not _is_cose_label(key.get(1)):
         return _issue(
             "MALFORMED_SIG_COSE_SIGN1",
             path,
-            f"sigs[{i}].cose_key COSE_Key crv (label -1) must be 6 (Ed25519); got {crv!r}",
+            f"sigs[{i}].cose_key COSE_Key kty (label 1) must be an integer or a text string; "
+            f"got {_describe_label_value(key.get(1))}",
         )
-    x = key_map.get(-2)
+    return key
+
+
+def _inspect_ed25519_cose_key(key: dict[object, object], i: int) -> ValidationIssue | None:
+    # The shape an Ed25519 signature needs from its inline key: `kty = 1`
+    # (OKP), `crv = 6` (Ed25519), and a 32-byte `-2` (x). Asked only when the
+    # signature names an Ed25519 algorithm. Any failure →
+    # MALFORMED_SIG_COSE_SIGN1.
+    path: _Path = ("sigs", i, "cose_key")
+    kty = key.get(1)
+    if not _is_int(kty) or kty != 1:
+        return _issue(
+            "MALFORMED_SIG_COSE_SIGN1",
+            path,
+            f"sigs[{i}].cose_key COSE_Key kty (label 1) must be 1 (OKP); "
+            f"got {_describe_label_value(kty)}",
+        )
+    crv = key.get(-1)
+    if not _is_int(crv) or crv != 6:
+        return _issue(
+            "MALFORMED_SIG_COSE_SIGN1",
+            path,
+            f"sigs[{i}].cose_key COSE_Key crv (label -1) must be 6 (Ed25519); "
+            f"got {_describe_label_value(crv)}",
+        )
+    x = key.get(-2)
     if not isinstance(x, bytes) or len(x) != 32:
-        got = f"{len(x)}-byte bstr" if isinstance(x, bytes) else type(x).__name__
         return _issue(
             "MALFORMED_SIG_COSE_SIGN1",
             path,
             f"sigs[{i}].cose_key COSE_Key label -2 must be a 32-byte byte string "
-            f"(Ed25519 public key); got {got}",
+            f"(Ed25519 public key); got {_describe_label_value(x)}",
         )
     return None
 
@@ -1743,19 +1739,23 @@ def _check_crit(
         )
         return
     seen: set[str] = set()
-    for i, crit_name in enumerate(cast("list[str]", crit)):
+    for i, crit_name in enumerate(crit):
+        if not isinstance(crit_name, str):
+            continue
         reason: str | None = None
         if crit_name in TOP_LEVEL_BASE_KEYS:
             reason = f"'{crit_name}' is a base key and MUST NOT appear in crit[]"
         elif not is_extension_key(crit_name):
             reason = (
-                f"'{crit_name}' does not match the extension-key form "
+                f"{quote_for_message(crit_name)} does not match the extension-key form "
                 "(^x-.+ or ^[a-z]+-.+, no control characters)"
             )
         elif crit_name not in record:
-            reason = f"'{crit_name}' is named in crit but absent from the record map"
+            reason = (
+                f"{quote_for_message(crit_name)} is named in crit but absent from the record map"
+            )
         elif crit_name in seen:
-            reason = f"'{crit_name}' appears more than once in crit[]"
+            reason = f"{quote_for_message(crit_name)} appears more than once in crit[]"
         seen.add(crit_name)
         if reason is not None:
             issues.append(_issue("CRIT_SHAPE_INVALID", ("crit", i), reason))
@@ -1769,15 +1769,14 @@ def _check_crit(
                 _issue(
                     "EXTENSION_UNSUPPORTED_CRITICAL",
                     ("crit", i),
-                    f"crit lists extension '{crit_name}' that this validator does not implement",
+                    f"crit lists extension {quote_for_message(crit_name)} "
+                    "that this validator does not implement",
                 )
             )
 
 
 __all__ = [
     "AEAD_NONCE_LENGTHS",
-    "COSE_KEY_PRIVATE_MATERIAL_LABELS",
-    "DEFAULT_PASSPHRASE_PARAMS_CEILING",
     "HASH_ALG_LENGTHS",
     "KEM_FIELD_LENGTH_CODE",
     "KEM_SLOT_DESCRIPTORS",

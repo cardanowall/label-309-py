@@ -18,9 +18,11 @@ from cardanowall._crypto.sealed_poe import (
     Argon2idParams,
     EciesSealedPoeError,
     PassphraseEnvelope,
+    SealedStreamError,
     passphrase_sealed_poe_open,
     passphrase_sealed_poe_seal,
 )
+from cardanowall.testing import passphrase_sealed_poe_seal_deterministic
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "sealed-poe"
 
@@ -37,7 +39,7 @@ def _hashes(plaintext: bytes) -> dict[str, bytes]:
 
 
 def _seal(plaintext: bytes, passphrase: str = "correct horse battery staple") -> Any:
-    return passphrase_sealed_poe_seal(
+    return passphrase_sealed_poe_seal_deterministic(
         plaintext=plaintext,
         passphrase=passphrase,
         hashes=_hashes(plaintext),
@@ -279,68 +281,76 @@ def test_envelope_shape_rejections_are_typed() -> None:
 def test_seal_validates_salt_and_params() -> None:
     plaintext = b"seal validation"
     with pytest.raises(EciesSealedPoeError) as exc:
-        passphrase_sealed_poe_seal(
+        passphrase_sealed_poe_seal_deterministic(
             plaintext=plaintext,
             passphrase="ok passphrase",
             hashes=_hashes(plaintext),
             params=_PARAMS,
             salt=b"\x01" * 15,
+            nonce=_NONCE,
         )
     assert exc.value.code == "ENC_PASSPHRASE_SALT_TOO_SHORT"
     with pytest.raises(EciesSealedPoeError) as exc:
-        passphrase_sealed_poe_seal(
+        passphrase_sealed_poe_seal_deterministic(
             plaintext=plaintext,
             passphrase="ok passphrase",
             hashes=_hashes(plaintext),
             params=Argon2idParams(m=1 << 32, t=3, p=1),
             salt=_SALT,
+            nonce=_NONCE,
         )
     assert exc.value.code == "INVALID_PASSPHRASE_PARAMS"
     # Below-floor params are a seal-side rejection too: weak-KDF envelopes are
     # unreproducible through the public API.
     with pytest.raises(EciesSealedPoeError) as exc:
-        passphrase_sealed_poe_seal(
+        passphrase_sealed_poe_seal_deterministic(
             plaintext=plaintext,
             passphrase="ok passphrase",
             hashes=_hashes(plaintext),
             params=Argon2idParams(m=8, t=1, p=1),
             salt=_SALT,
+            nonce=_NONCE,
         )
     assert exc.value.code == "ENC_PASSPHRASE_ARGON2_PARAMS_TOO_LOW"
 
 
-def test_empty_hashes_map_is_rejected() -> None:
-    with pytest.raises(EciesSealedPoeError) as exc:
+def test_the_public_seal_draws_a_fresh_16_byte_salt_and_nonce() -> None:
+    plaintext = b"fresh randomness"
+    seals = [
         passphrase_sealed_poe_seal(
-            plaintext=b"x",
+            plaintext=plaintext,
             passphrase="ok passphrase",
-            hashes={},
+            hashes=_hashes(plaintext),
             params=_PARAMS,
-            salt=_SALT,
         )
-    assert exc.value.code == "ENC_REQUIRES_CONTENT_HASH"
+        for _ in range(2)
+    ]
+    assert [len(sealed.envelope.salt) for sealed in seals] == [16, 16]
+    assert seals[0].envelope.salt != seals[1].envelope.salt
+    assert seals[0].envelope.nonce != seals[1].envelope.nonce
+    for sealed in seals:
+        opened = passphrase_sealed_poe_open(
+            envelope=sealed.envelope,
+            ciphertext=sealed.ciphertext,
+            passphrase="ok passphrase",
+            hashes=_hashes(plaintext),
+        )
+        assert opened.plaintext == plaintext
 
 
-def test_open_error_precedence_is_pinned(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Typed caller-input rejections — hash claim, then passphrase
-    # normalization, then envelope shape — strictly precede the blob structural
-    # floor, and the floor precedes the Argon2id derivation. Each case stacks a
-    # later-stage defect under an earlier-stage one and expects the earlier
-    # rejection.
-    hashes = {"sha2-256": b"\x5a" * 32}
-    short_blob = b"\x00" * 47  # one byte below the 48-byte floor
-    # U+0378 is unassigned in Unicode 16.0, so the pinned normalization
-    # profile refuses the passphrase.
-    unnormalizable = "pass͸word"
-    below_floor = PassphraseEnvelope(
-        scheme=1,
-        aead="chacha20-poly1305-stream64k",
-        nonce=_NONCE,
-        alg="argon2id",
-        salt=_SALT,
-        params=Argon2idParams(m=8, t=1, p=1),
-    )
-    valid_envelope = PassphraseEnvelope(
+def test_a_blob_too_short_to_hold_a_chunk_never_reaches_the_kdf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Argon2id is the expensive step: a blob that cannot hold the commitment
+    # header and one tag is refused without paying for it, on both openers.
+    from cardanowall._crypto.sealed_poe import passphrase as passphrase_module
+    from cardanowall._crypto.sealed_poe import passphrase_sealed_poe_open_stream
+
+    def _kdf_must_not_run(*args: Any, **kwargs: Any) -> bytes:
+        raise AssertionError("Argon2id ran for a blob below the structural floor")
+
+    monkeypatch.setattr(passphrase_module, "argon2id_v13", _kdf_must_not_run)
+    envelope = PassphraseEnvelope(
         scheme=1,
         aead="chacha20-poly1305-stream64k",
         nonce=_NONCE,
@@ -348,46 +358,26 @@ def test_open_error_precedence_is_pinned(monkeypatch: pytest.MonkeyPatch) -> Non
         salt=_SALT,
         params=_PARAMS,
     )
-
-    # (1) the hash claim is validated before normalization, envelope, and blob.
-    with pytest.raises(EciesSealedPoeError) as exc:
-        passphrase_sealed_poe_open(
-            envelope=below_floor, ciphertext=short_blob, passphrase=unnormalizable, hashes={}
-        )
-    assert exc.value.code == "ENC_REQUIRES_CONTENT_HASH"
-
-    # (2) normalization is validated before the envelope and the blob.
-    with pytest.raises(EciesSealedPoeError) as exc:
-        passphrase_sealed_poe_open(
-            envelope=below_floor, ciphertext=short_blob, passphrase=unnormalizable, hashes=hashes
-        )
-    assert exc.value.code == "ENC_PASSPHRASE_UNNORMALIZABLE"
-
-    # (3) the envelope shape is validated before the blob floor.
-    with pytest.raises(EciesSealedPoeError) as exc:
-        passphrase_sealed_poe_open(
-            envelope=below_floor,
-            ciphertext=short_blob,
-            passphrase="correct horse battery staple",
-            hashes=hashes,
-        )
-    assert exc.value.code == "ENC_PASSPHRASE_ARGON2_PARAMS_TOO_LOW"
-
-    # (4) a below-floor blob fails generically WITHOUT invoking the KDF.
-    import cardanowall._crypto.sealed_poe as sealed_poe_module
-
-    def _kdf_must_not_run(*args: Any, **kwargs: Any) -> bytes:
-        raise AssertionError("argon2id_v13 must not run for a blob below the structural floor")
-
-    monkeypatch.setattr(sealed_poe_module, "argon2id_v13", _kdf_must_not_run)
+    hashes = {"sha2-256": b"\x5a" * 32}
     res = passphrase_sealed_poe_open(
-        envelope=valid_envelope,
-        ciphertext=short_blob,
+        envelope=envelope,
+        ciphertext=b"\x00" * 47,
         passphrase="correct horse battery staple",
         hashes=hashes,
     )
     assert res.matched is False
     assert res.reason == UNWRAP_REASON_TAMPERED_CIPHERTEXT
+
+    with pytest.raises(SealedStreamError) as exc:
+        list(
+            passphrase_sealed_poe_open_stream(
+                envelope=envelope,
+                ciphertext=iter([b"\x00" * 40, b"\x00" * 7]),
+                passphrase="correct horse battery staple",
+                hashes=hashes,
+            )
+        )
+    assert exc.value.reason == UNWRAP_REASON_TAMPERED_CIPHERTEXT
 
 
 # ---------------------------------------------------------------------------
@@ -419,7 +409,7 @@ def test_passphrase_n1_kat() -> None:
     vector = _load("passphrase-n1.json")["vector"]
     plaintext = bytes.fromhex(vector["plaintext_hex"])
     hashes = _hashes_from_fixture(vector["hashes"])
-    out = passphrase_sealed_poe_seal(
+    out = passphrase_sealed_poe_seal_deterministic(
         plaintext=plaintext,
         passphrase=vector["passphrase"],
         hashes=hashes,

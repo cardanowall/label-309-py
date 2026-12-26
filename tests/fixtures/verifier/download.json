@@ -1,0 +1,5368 @@
+{
+  "description": "downloadContent: the bytes of a claim fetched into a target. Each vector is one call: its input, the answers of the gateways in the order the requests must be made, and how the call ends. The vectors pin the rules of the function: (1) a body that breaks off after new bytes is continued at the same gateway with a range request, unless three requests in a row broke off with less than 64 KiB of new bytes each or the requests that are left are needed for the gateways still to be asked; a gateway that is left, or that brought nothing, is followed by the next source from the same offset; (2) a continuation is used only as 206 with a Content-Range that starts at the asked offset and names the total named before, or as 416 with a Content-Range of the form bytes */N where N is the number of bytes in the target: the content ends there, and it is judged; anything else empties the target and starts that gateway from 0, once; (3) complete content that is refused puts its gateway out when every byte came from it (as refused, or as unreachable when it continued its own body and no answer named the size of the content, so that the end may be missing), and is fetched again without mixing when it came from several gateways or an earlier call; (4) bytes that are what an ipfs:// address names and do not have the expected hashes are a record mismatch, while a judge that refuses such bytes sends the call on to the next URI, because every gateway has the same for this one; (5) a denied gateway is passed over, a limit of the call ends it, every other failure moves on; (6) a judge accepts, refuses or fails; (7) the target holds the first received bytes in order; (8) progress after each written piece.",
+  "reading": [
+    "Bodies and the target are text: their bytes are the UTF-8 encoding. Where many equal bytes are meant, { repeat, times } stands for that text that many times: as a piece of a body it is one piece, and a target given as a list is its parts one after the other. Hashes are hexadecimal.",
+    "Asking a gateway again: limits.maxFetchAttempts counts requests, redirect hops included. A gateway is asked a first time whatever is left. It is asked again only if, after that request, enough is left to ask once every gateway that may still have its turn: those after it in this round and, while bytes of several gateways may be mixed, every gateway that is not out, for the round from 0 that follows a refused mix. One ask counts as the most requests it can take: 6 for an Arweave gateway (the first and the five redirects that are followed) and 1 for an IPFS gateway (no redirect is followed). With maxFetchAttempts null nothing is kept back.",
+    "A start that was kept back: a gateway that cannot continue what the target holds (rule 2) and is not asked from its first byte only because that request is kept back is left. When every gateway had its turn while bytes may be mixed, no content came of it, and this happened to at least one of them, the target is emptied and the round from 0 runs with every gateway that is not out. A gateway that was left while it continued (it kept breaking off, or its next request is kept back) does not bring that round about: the target keeps its bytes.",
+    "input: the arguments of the call. expected.hashes are the hashes of the record. expected.judge.accepts is a judge that accepts exactly this content, expected.judge.fails one that fails with an error of its own. target is what the target holds before the call (nothing when absent); the target of a replay behaves like a file, where a write changes the bytes it covers and nothing else, so that bytes which should have been cut off show. targetFailsAtWrite: 2 makes the second write fail with an error of the target. cancelled: the call is cancelled before it starts.",
+    "exchanges: the requests the call must make, in this order and no others, each with the answer it gets. range is the Range header of the request; when absent the request must carry none. A request with a range must not be answered in a compressed form, or its offsets would not count the bytes of the content: it is sent with accept-encoding: identity, by the SDK or by the HTTP client under it. status null: the request fails without an answer. contentRange, contentLength and location are headers of the answer. body is delivered in exactly these pieces and then ends, unless breaksOff says that it fails after them (a body that hangs is ended by the idle limit and is a break-off like any other), or cancel says that the caller cancels after them. A body that ends before the content does, by what its Content-Range names (the total; without a total named in this or an earlier answer, the last byte of the range), broke off too. The body of an answer that is not used is not read. An answer whose contentLength is above limits.maxFetchBytes, or above what is left of it for a continuation, is not read at all; one that is above what is left of limits.maxTotalFetchBytes is read up to there.",
+    "ends: outcome with its fields as the function returns them, or error for a fault of the caller: input (with the field), target, judge, cancel. received is the number of bytes in the target, target its content after the call, progress every call of the progress callback in order. failures lists the sources that did not deliver, in the order of uris and then of the gateways, with reason declined, denied, unreachable, refused or tooLarge; its text for people is not pinned.",
+    "contentRanges: Content-Range headers and what is read from them. range null: the header is not usable as the answer to a range request.",
+    "unsatisfiedRanges: Content-Range headers of an answer of 416 and the size of the content that is read from them. size null: the header names none."
+  ],
+  "contentRanges": [
+    {
+      "header": "bytes 11-21/22",
+      "range": {
+        "start": 11,
+        "end": 21,
+        "total": 22
+      }
+    },
+    {
+      "header": "bytes 11-21/*",
+      "range": {
+        "start": 11,
+        "end": 21,
+        "total": null
+      }
+    },
+    {
+      "header": "bytes 0-0/1",
+      "range": {
+        "start": 0,
+        "end": 0,
+        "total": 1
+      }
+    },
+    {
+      "header": "BYTES 11-21/22",
+      "range": {
+        "start": 11,
+        "end": 21,
+        "total": 22
+      }
+    },
+    {
+      "header": " bytes 11-21/22\t",
+      "range": {
+        "start": 11,
+        "end": 21,
+        "total": 22
+      }
+    },
+    {
+      "header": "bytes 011-021/022",
+      "range": {
+        "start": 11,
+        "end": 21,
+        "total": 22
+      }
+    },
+    {
+      "header": "bytes */22",
+      "range": null
+    },
+    {
+      "header": "bytes 11-/22",
+      "range": null
+    },
+    {
+      "header": "bytes 11-21",
+      "range": null
+    },
+    {
+      "header": "bytes=11-21/22",
+      "range": null
+    },
+    {
+      "header": "bytes  11-21/22",
+      "range": null
+    },
+    {
+      "header": "bytes 11 - 21/22",
+      "range": null
+    },
+    {
+      "header": "items 11-21/22",
+      "range": null
+    },
+    {
+      "header": "byteſ 11-21/22",
+      "range": null
+    },
+    {
+      "header": "bytes 21-11/22",
+      "range": null
+    },
+    {
+      "header": "bytes 11-22/22",
+      "range": null
+    },
+    {
+      "header": "bytes 11-21/22, 30-40/50",
+      "range": null
+    },
+    {
+      "header": "bytes 0-9/1000000000000000",
+      "range": null
+    },
+    {
+      "header": "",
+      "range": null
+    },
+    {
+      "header": "bytes 11-21/22, bytes 11-21/22",
+      "range": null
+    }
+  ],
+  "unsatisfiedRanges": [
+    {
+      "header": "bytes */22",
+      "size": 22
+    },
+    {
+      "header": "bytes */0",
+      "size": 0
+    },
+    {
+      "header": "BYTES */22",
+      "size": 22
+    },
+    {
+      "header": " bytes */22\t",
+      "size": 22
+    },
+    {
+      "header": "bytes */022",
+      "size": 22
+    },
+    {
+      "header": "bytes */999999999999999",
+      "size": 999999999999999
+    },
+    {
+      "header": "bytes */1000000000000000",
+      "size": null
+    },
+    {
+      "header": "bytes 0-21/22",
+      "size": null
+    },
+    {
+      "header": "bytes */*",
+      "size": null
+    },
+    {
+      "header": "bytes */",
+      "size": null
+    },
+    {
+      "header": "bytes * /22",
+      "size": null
+    },
+    {
+      "header": "bytes  */22",
+      "size": null
+    },
+    {
+      "header": "bytes=*/22",
+      "size": null
+    },
+    {
+      "header": "items */22",
+      "size": null
+    },
+    {
+      "header": "bytes */-1",
+      "size": null
+    },
+    {
+      "header": "bytes */22, bytes */22",
+      "size": null
+    },
+    {
+      "header": "",
+      "size": null
+    }
+  ],
+  "vectors": [
+    {
+      "name": "one-request",
+      "rules": [
+        1,
+        8
+      ],
+      "about": "The plain case: one answer, written piece by piece, one progress call per piece.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta ",
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "no-size-announced",
+      "rules": [
+        8
+      ],
+      "about": "An answer that announces no size is followed without a total.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha beta ",
+            "gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 11,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-body-that-breaks-off-is-continued-at-its-gateway",
+      "rules": [
+        1
+      ],
+      "about": "The gateway delivered new bytes, so it is asked again at once for the rest. Starting again from 0, or going on to the next gateway, is wrong.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-gateway-that-delivers-nothing-more-is-followed-by-the-next",
+      "rules": [
+        1
+      ],
+      "about": "The second request to the first gateway brings no byte, so the next gateway continues from the same offset. No byte is fetched twice.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": null
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "beta ",
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          },
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-next-uri-continues-the-first",
+      "rules": [
+        1
+      ],
+      "about": "The URIs of a claim are sources of the same bytes: a source of another scheme continues like another gateway does.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000",
+          "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 503,
+          "contentLength": 19,
+          "body": [
+            "Service Unavailable"
+          ]
+        },
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+        "gateway": "https://ipfs-one.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-redirect-keeps-the-range",
+      "rules": [
+        1
+      ],
+      "about": "An Arweave gateway that redirects is followed, and the request to the new address asks for the same bytes.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 302,
+          "location": "https://data.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://data.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-shorter-range-than-asked-is-continued",
+      "rules": [
+        1
+      ],
+      "about": "A server may answer a request for everything from an offset on with a part of it. The total says that the content goes on, so the body that ended there is continued like one that broke off. Taking it for the whole content would blame the gateway for bytes it never claimed to be all.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-10/22",
+          "contentLength": 5,
+          "body": [
+            "beta "
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-body-that-ends-before-its-range-broke-off",
+      "rules": [
+        1
+      ],
+      "about": "The answer names no total, and its body ends before the last byte of the range it named: it broke off, although nothing failed.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/*",
+          "body": [
+            "gamma "
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=17-",
+          "status": 206,
+          "contentRange": "bytes 17-21/*",
+          "body": [
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-gateway-that-never-names-the-size-is-not-called-wrong",
+      "rules": [
+        1,
+        3
+      ],
+      "about": "The answer to the range request says neither how large the content is nor that anything follows, and the content is not complete. Nothing shows that the gateway serves other bytes: it is passed over as one that did not deliver, and the next one starts from the first byte.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-10/*",
+          "body": [
+            "beta "
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "three-short-requests-in-a-row-leave-the-gateway",
+      "rules": [
+        1
+      ],
+      "about": "Each request to the first gateway brings a few bytes and breaks off. After the third in a row it is left, although no limit is near: what it delivered stays, and the next gateway continues it.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": null
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=17-",
+          "status": 206,
+          "contentRange": "bytes 17-21/22",
+          "contentLength": 5,
+          "body": [
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-start-from-the-first-byte-is-counted-too",
+      "rules": [
+        1,
+        2
+      ],
+      "about": "A start from the first byte after an unusable answer does not begin the count anew: the request before it, the one from the first byte and the one after it are three short ones in a row.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": null
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-gateway-that-breaks-off-often-but-gets-on-is-followed-to-the-end",
+      "rules": [
+        1
+      ],
+      "about": "Four requests in a row break off, each after 64 KiB of new bytes. That is a download that gets on: the gateway is asked again every time.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "310a1b6860a34613e5795ce5db90687bd2d11a3abca4898fa6e72d6f1ee0d4fb",
+            "blake2b-256": "4259a8d179843aa228eab5af0223f0ec1b56d7a2156472c6c4da202faf87fb2e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 262147,
+          "body": [
+            {
+              "repeat": "a",
+              "times": 65536
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=65536-",
+          "status": 206,
+          "contentRange": "bytes 65536-262146/262147",
+          "contentLength": 196611,
+          "body": [
+            {
+              "repeat": "b",
+              "times": 65536
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=131072-",
+          "status": 206,
+          "contentRange": "bytes 131072-262146/262147",
+          "contentLength": 131075,
+          "body": [
+            {
+              "repeat": "c",
+              "times": 65536
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=196608-",
+          "status": 206,
+          "contentRange": "bytes 196608-262146/262147",
+          "contentLength": 65539,
+          "body": [
+            {
+              "repeat": "d",
+              "times": 65536
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=262144-",
+          "status": 206,
+          "contentRange": "bytes 262144-262146/262147",
+          "contentLength": 3,
+          "body": [
+            "end"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 262147,
+        "failures": [],
+        "target": [
+          {
+            "repeat": "a",
+            "times": 65536
+          },
+          {
+            "repeat": "b",
+            "times": 65536
+          },
+          {
+            "repeat": "c",
+            "times": 65536
+          },
+          {
+            "repeat": "d",
+            "times": 65536
+          },
+          "end"
+        ],
+        "progress": [
+          {
+            "received": 65536,
+            "total": 262147,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 131072,
+            "total": 262147,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 196608,
+            "total": 262147,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 262144,
+            "total": 262147,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 262147,
+            "total": 262147,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-request-that-gets-on-starts-the-count-anew",
+      "rules": [
+        1
+      ],
+      "about": "Two short requests, one that brings 64 KiB, two short ones again: never three short ones in a row, so the gateway is followed to the end.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "2aeba7ffb3421a0fa01604a8324a462d9fd6b36c118c82059dacb1e98bf6c735",
+            "blake2b-256": "babda1e24dfd31dfc09f4d9923666bb73123cc1a1709daa65b4db638588d0ca3"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 65541,
+          "body": [
+            "a"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=1-",
+          "status": 206,
+          "contentRange": "bytes 1-65540/65541",
+          "contentLength": 65540,
+          "body": [
+            "b"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=2-",
+          "status": 206,
+          "contentRange": "bytes 2-65540/65541",
+          "contentLength": 65539,
+          "body": [
+            {
+              "repeat": "x",
+              "times": 65536
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=65538-",
+          "status": 206,
+          "contentRange": "bytes 65538-65540/65541",
+          "contentLength": 3,
+          "body": [
+            "c"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=65539-",
+          "status": 206,
+          "contentRange": "bytes 65539-65540/65541",
+          "contentLength": 2,
+          "body": [
+            "d"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=65540-",
+          "status": 206,
+          "contentRange": "bytes 65540-65540/65541",
+          "contentLength": 1,
+          "body": [
+            "e"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 65541,
+        "failures": [],
+        "target": [
+          "ab",
+          {
+            "repeat": "x",
+            "times": 65536
+          },
+          "cde"
+        ],
+        "progress": [
+          {
+            "received": 1,
+            "total": 65541,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 2,
+            "total": 65541,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 65538,
+            "total": 65541,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 65539,
+            "total": 65541,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 65540,
+            "total": 65541,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 65541,
+            "total": 65541,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "one-byte-less-than-64-kib-is-short",
+      "rules": [
+        1
+      ],
+      "about": "Three requests in a row that bring 65535 bytes each: the gateway is left, and the next one continues.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "ce6815a5cb0d14c2769d18701d8cff55775ad2751764a097adedca8a66198620",
+            "blake2b-256": "8cb232cf91d60ac35921bd7bb31a6e9b7d40b9471d1a319e962c6e8f89ffcdb8"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 196608,
+          "body": [
+            {
+              "repeat": "a",
+              "times": 65535
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=65535-",
+          "status": 206,
+          "contentRange": "bytes 65535-196607/196608",
+          "contentLength": 131073,
+          "body": [
+            {
+              "repeat": "b",
+              "times": 65535
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=131070-",
+          "status": 206,
+          "contentRange": "bytes 131070-196607/196608",
+          "contentLength": 65538,
+          "body": [
+            {
+              "repeat": "c",
+              "times": 65535
+            }
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=196605-",
+          "status": 206,
+          "contentRange": "bytes 196605-196607/196608",
+          "contentLength": 3,
+          "body": [
+            "end"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 196608,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": [
+          {
+            "repeat": "a",
+            "times": 65535
+          },
+          {
+            "repeat": "b",
+            "times": 65535
+          },
+          {
+            "repeat": "c",
+            "times": 65535
+          },
+          "end"
+        ],
+        "progress": [
+          {
+            "received": 65535,
+            "total": 196608,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 131070,
+            "total": 196608,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 196605,
+            "total": 196608,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 196608,
+            "total": 196608,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-trickling-gateway-leaves-requests-for-the-next",
+      "rules": [
+        1,
+        5
+      ],
+      "about": "25 requests are allowed. One ask of an Arweave gateway counts as 6 requests, because it may be redirected five times. While bytes may be mixed, 18 are kept back when the first gateway is to be asked again: 6 for the gateway after it and 12 for the round from 0 over both. After the first request 24 are left, and 24 - 6 is not less than 18: it is asked again. After the second 23 are left: it is left, and the honest gateway continues.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": 25
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "a"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=1-",
+          "status": 206,
+          "contentRange": "bytes 1-21/22",
+          "contentLength": 21,
+          "body": [
+            "l"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=2-",
+          "status": 206,
+          "contentRange": "bytes 2-21/22",
+          "contentLength": 20,
+          "body": [
+            "pha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 1,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 2,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-trickling-gateway-in-the-round-without-mixing",
+      "rules": [
+        1,
+        3
+      ],
+      "about": "16 requests are allowed. While bytes may be mixed the first gateway is not asked again: 15 are left, 18 would be kept back. The second gateway continues, its mix fails the hashes, and the round from 0 begins with 13 requests left. In that round only the gateways after the current one are kept back for: with 12 left the first gateway is asked again (12 - 6 is not less than 6), with 11 left it is left. The second gateway redirects once and delivers the content with the seventh request.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": 16
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "A"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=1-",
+          "status": 302,
+          "location": "https://data.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://data.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=1-",
+          "status": 206,
+          "contentRange": "bytes 1-21/22",
+          "contentLength": 21,
+          "body": [
+            "lpha beta gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "A"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=1-",
+          "status": 206,
+          "contentRange": "bytes 1-21/22",
+          "contentLength": 21,
+          "body": [
+            "L"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 302,
+          "location": "https://data.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://data.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 1,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          },
+          {
+            "received": 1,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 2,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-longest-redirect-chain-leaves-requests-for-the-next",
+      "rules": [
+        1,
+        5
+      ],
+      "about": "14 requests are allowed. The first gateway redirects five times, the most that is followed, so its first ask took 6 requests and 8 are left. Its body broke off after new bytes, but it is not asked again: an ask is counted as the 6 requests it can take, and 8 - 6 is less than the 18 that are kept back. The second gateway is still asked. It redirects five times too and delivers the rest with request 12.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": 14
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 302,
+          "location": "https://hop1.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop1.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 302,
+          "location": "https://hop2.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop2.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 302,
+          "location": "https://hop3.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop3.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 302,
+          "location": "https://hop4.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop4.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 302,
+          "location": "https://hop5.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop5.ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 302,
+          "location": "https://hop1.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop1.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 302,
+          "location": "https://hop2.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop2.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 302,
+          "location": "https://hop3.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop3.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 302,
+          "location": "https://hop4.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop4.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 302,
+          "location": "https://hop5.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "body": []
+        },
+        {
+          "url": "https://hop5.ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-start-that-was-kept-back-is-made-in-the-round-from-0",
+      "rules": [
+        1,
+        2,
+        3
+      ],
+      "about": "5 requests are allowed; an ask of an IPFS gateway counts as 1, because its redirects are not followed. The first gateway serves a poisoned content of 30 bytes in pieces: it is asked again while 3 stay kept back (1 for the gateway after it, 2 for the round from 0), so twice. The honest gateway answers the range with another total, 22. It would have to start from its first byte, and that request is one of the 2 kept back: it is left. Now every gateway was asked, no content came of it, and a start was kept back only for lack of requests: the target is emptied and the round from 0 runs. There the first gateway is asked once, the second delivers the content with the last request.",
+      "input": {
+        "uris": [
+          "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example",
+          "https://ipfs-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": 5
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "status": 200,
+          "contentLength": 30,
+          "body": [
+            "ALPHA "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-29/30",
+          "contentLength": 24,
+          "body": [
+            "BETA "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ipfs-two.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        },
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "status": 200,
+          "contentLength": 30,
+          "body": [
+            "ALPHA "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ipfs-two.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+        "gateway": "https://ipfs-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+            "gateway": "https://ipfs-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 30,
+            "gateway": "https://ipfs-one.example"
+          },
+          {
+            "received": 11,
+            "total": 30,
+            "gateway": "https://ipfs-one.example"
+          },
+          {
+            "received": 6,
+            "total": 30,
+            "gateway": "https://ipfs-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-gateway-left-while-it-continued-keeps-its-bytes",
+      "rules": [
+        1,
+        5
+      ],
+      "about": "The opposite case. 3 requests are allowed and there is one gateway, an honest one, whose body breaks off. Asking it again would take from the 6 requests kept back for the round from 0, so it is left. No start from the first byte was kept back, so no round from 0 follows: its bytes may be good. They stay in the target, and a later call can go on from them with resumeFrom.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": 3
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        }
+      ],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 6,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha ",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "answers-without-the-content-move-on",
+      "rules": [
+        5
+      ],
+      "about": "Only an answer of 200 to a request without a range has a body that could be the content: the text of an error page is never written.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example",
+          "https://ar-three.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 404,
+          "contentLength": 9,
+          "body": [
+            "Not Found"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": null
+        },
+        {
+          "url": "https://ar-three.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-three.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          },
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-two.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-three.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-gateway-that-ignores-the-range",
+      "rules": [
+        2
+      ],
+      "about": "The answer to the range request is 200: it is the whole content, not its rest, and appending it would double the first bytes. Its body is not read. The target is emptied and the gateway is asked from its first byte.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-206-that-starts-elsewhere",
+      "rules": [
+        2
+      ],
+      "about": "The answer is 206, but its Content-Range starts at 0 and not at the offset that was asked.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 0-21/22",
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-206-without-a-content-range",
+      "rules": [
+        2
+      ],
+      "about": "A 206 that does not say which bytes it carries is not used.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-416-starts-the-gateway-again",
+      "rules": [
+        2
+      ],
+      "about": "The gateway says that it has no bytes from the offset on: what the target holds is not the beginning of what this gateway serves.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 416,
+          "contentRange": "bytes */22",
+          "body": []
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-416-that-names-the-bytes-in-the-target-is-the-end",
+      "rules": [
+        2
+      ],
+      "about": "The body broke off after its last byte. The gateway has nothing behind it and says so: the content is complete and is not fetched again.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha beta ",
+            "gamma delta"
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=22-",
+          "status": 416,
+          "contentRange": "bytes */22",
+          "body": []
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 11,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "complete-content-of-an-earlier-call-is-judged-again",
+      "rules": [
+        2,
+        6
+      ],
+      "about": "An earlier call ended because its judge had no key. The target holds the whole content, and the judge that has the key now needs one request without a body.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "judge": {
+            "accepts": "alpha beta gamma delta"
+          }
+        },
+        "target": "alpha beta gamma delta",
+        "resumeFrom": 22
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=22-",
+          "status": 416,
+          "contentRange": "bytes */22",
+          "body": []
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": []
+      }
+    },
+    {
+      "name": "a-416-does-not-make-wrong-bytes-right",
+      "rules": [
+        2,
+        3
+      ],
+      "about": "The target holds other bytes of an earlier call, as many as the content has. The gateway confirms the size alone: the hashes refuse the bytes, and the content is fetched from the first byte.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "ALPHA BETA GAMMA DELTA",
+        "resumeFrom": 22
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=22-",
+          "status": 416,
+          "contentRange": "bytes */22",
+          "body": []
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-416-that-contradicts-the-total-starts-the-gateway-again",
+      "rules": [
+        2
+      ],
+      "about": "The size it names is that of the target, but an answer to a range request named another before.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "alpha ",
+        "resumeFrom": 6
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 416,
+          "contentRange": "bytes */11",
+          "body": []
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-total-that-changes",
+      "rules": [
+        2,
+        3
+      ],
+      "about": "The second continuation names a total of 24 where the first named 22: the gateway now serves something else. It starts from its first byte, delivers 24 bytes that are not the content, and is out.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-23/24",
+          "contentLength": 13,
+          "body": [
+            "gamma delta!!"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 24,
+          "body": [
+            "alpha beta gamma delta!!"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 24,
+            "total": 24,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-next-gateway-names-another-total",
+      "rules": [
+        2
+      ],
+      "about": "The second gateway is asked to continue 11 bytes of a content of 23, and answers for a content of 22. Its bytes are not appended: it starts from its first byte.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 23,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-22/23",
+          "contentLength": 17,
+          "body": [
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": null
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 23,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 23,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-second-unusable-answer-passes-the-gateway-over",
+      "rules": [
+        2,
+        1
+      ],
+      "about": "A gateway starts again from its first byte once. When it then cannot continue its own body either, it is passed over like one that delivers nothing: what it delivered stays, and the next gateway continues it.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-poisoned-first-gateway",
+      "rules": [
+        3,
+        8
+      ],
+      "about": "Complete content from one gateway alone that fails the hashes: that gateway is out, the target is emptied and the next gateway starts from 0.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-mix-of-two-gateways-fails-the-hashes",
+      "rules": [
+        3
+      ],
+      "about": "The first six bytes came from one gateway and the rest from another: the hashes cannot say which of them lied. Everything is fetched again from 0, each gateway on its own; the second one is not blamed for the bytes of the first.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": null
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "beta gamma delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": null
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          },
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "after-a-refused-mix-each-gateway-is-judged-alone",
+      "rules": [
+        3,
+        7
+      ],
+      "about": "In the second round nothing is mixed, so each gateway that delivers complete content answers for it alone. Both are refused and the target ends empty.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 500,
+          "contentLength": 21,
+          "body": [
+            "Internal Server Error"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "BETA GAMMA DELTA"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha BETA GAMMA DELTA"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          },
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-two.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-judge-refuses-and-accepts",
+      "rules": [
+        6,
+        3
+      ],
+      "about": "A judge that says no is treated like hashes that differ: the gateway is out and the next one starts from 0.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "judge": {
+            "accepts": "alpha beta gamma delta"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-judge-sees-the-whole-content",
+      "rules": [
+        6
+      ],
+      "about": "The judge is called once, with everything the target holds, not with the body of the last answer.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "judge": {
+            "accepts": "alpha beta gamma delta"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-judge-fails",
+      "rules": [
+        6,
+        7
+      ],
+      "about": "A judge that fails has not refused the bytes: the call ends with its error, the target keeps the content, and no other gateway is asked.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "judge": {
+            "fails": true
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "error": "judge",
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bytes-that-are-what-the-address-names",
+      "rules": [
+        4,
+        7
+      ],
+      "about": "The gateway delivered exactly the bytes the ipfs:// address names, and they are not what the hashes say. The record is wrong, not the gateway: the second gateway is not asked.",
+      "input": {
+        "uris": [
+          "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example",
+          "https://ipfs-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "recordMismatch",
+        "uri": "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+        "gateway": "https://ipfs-one.example",
+        "received": 0,
+        "failures": [],
+        "target": "",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-gateway-that-serves-other-bytes-than-the-address-names",
+      "rules": [
+        4,
+        3
+      ],
+      "about": "The same refusal, but the bytes are not what the address names: this speaks against the gateway, and the next one is asked.",
+      "input": {
+        "uris": [
+          "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example",
+          "https://ipfs-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        },
+        {
+          "url": "https://ipfs-two.example/ipfs/bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+        "gateway": "https://ipfs-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+            "gateway": "https://ipfs-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-record-mismatch-ends-the-call",
+      "rules": [
+        4
+      ],
+      "about": "No other source is asked after a record mismatch, also one of another scheme that might have had the right bytes.",
+      "input": {
+        "uris": [
+          "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "recordMismatch",
+        "uri": "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+        "gateway": "https://ipfs-one.example",
+        "received": 0,
+        "failures": [],
+        "target": "",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-mix-that-is-what-the-address-names",
+      "rules": [
+        4,
+        3
+      ],
+      "about": "Bytes of two gateways that together are what the address names need nobody to blame: they are the record's own, and nothing is fetched again.",
+      "input": {
+        "uris": [
+          "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example",
+          "https://ipfs-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "range": "bytes=6-",
+          "status": null
+        },
+        {
+          "url": "https://ipfs-two.example/ipfs/bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "range": "bytes=6-",
+          "status": 206,
+          "contentRange": "bytes 6-21/22",
+          "contentLength": 16,
+          "body": [
+            "BETA GAMMA DELTA"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "recordMismatch",
+        "uri": "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+        "gateway": "https://ipfs-two.example",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+            "gateway": "https://ipfs-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ipfs-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-judge-refuses-bytes-that-are-what-the-address-names",
+      "rules": [
+        4,
+        6
+      ],
+      "about": "Every gateway has the same bytes for this address, so the second one is not asked for them. A refusal of the judge is no statement about the record: the next URI is.",
+      "input": {
+        "uris": [
+          "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example",
+          "https://ipfs-two.example"
+        ],
+        "expected": {
+          "judge": {
+            "accepts": "alpha beta gamma delta"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+            "gateway": "https://ipfs-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-judge-refuses-the-only-address",
+      "rules": [
+        4,
+        6
+      ],
+      "about": "No other source is left. The call ends as one that did not get the content, never as a mismatch of the record.",
+      "input": {
+        "uris": [
+          "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example",
+          "https://ipfs-two.example"
+        ],
+        "expected": {
+          "judge": {
+            "accepts": "alpha beta gamma delta"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ipfs-one.example/ipfs/bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ipfs://bafkreiha7vcwehx632w7myvvtfwkkwtctpovxhbc7m7fw4gh6xecuuygha",
+            "gateway": "https://ipfs-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ipfs-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an-ipfs-uri-that-names-no-cid-is-declined",
+      "rules": [
+        5
+      ],
+      "about": "There is no such content to ask a gateway for.",
+      "input": {
+        "uris": [
+          "ipfs://not-a-cid",
+          "ipfs://",
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "ipfsGatewayChain": [
+          "https://ipfs-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ipfs://not-a-cid",
+            "reason": "declined"
+          },
+          {
+            "uri": "ipfs://",
+            "reason": "declined"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-denied-gateway-as-the-only-one",
+      "rules": [
+        5
+      ],
+      "about": "A gateway on the deny list is not contacted. No gateway remains, and the failure names the host.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "denyHosts": [
+          "ar-one.example"
+        ]
+      },
+      "exchanges": [],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "denied",
+            "host": "ar-one.example"
+          }
+        ],
+        "target": "",
+        "progress": []
+      }
+    },
+    {
+      "name": "a-denied-gateway-is-passed-over",
+      "rules": [
+        5
+      ],
+      "about": "The denied gateway is named and the next one is asked.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "denyHosts": [
+          "ar-one.example"
+        ]
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "denied",
+            "host": "ar-one.example"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-limit-of-the-call-ends-it",
+      "rules": [
+        5,
+        7
+      ],
+      "about": "limits.maxFetchAttempts allows two requests and there are three gateways. Each is asked once, in order; the first is not asked a second time, because that request belongs to the next gateway. The third request is refused by the limit, which is not a failure of a gateway: the call ends, and the target keeps what arrived.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example",
+          "https://ar-three.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchAttempts": 2
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=6-",
+          "status": null
+        }
+      ],
+      "ends": {
+        "outcome": "limit",
+        "limit": "maxFetchAttempts",
+        "received": 6,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          },
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-two.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha ",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the-bytes-of-the-whole-call-are-limited",
+      "rules": [
+        5
+      ],
+      "about": "Bytes that were fetched and thrown away count: after 22 refused bytes, 6 are left of limits.maxTotalFetchBytes.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchBytes": 22,
+          "maxTotalFetchBytes": 28
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta ",
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "limit",
+        "limit": "maxTotalFetchBytes",
+        "received": 6,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "alpha ",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "after-a-failure-the-target-holds-what-arrived",
+      "rules": [
+        7,
+        1
+      ],
+      "about": "No source delivered the rest. The target holds the first 11 bytes, and received says so: the next vector is the later call.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": null
+        }
+      ],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 11,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "alpha beta ",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "resume-with-the-right-bytes",
+      "rules": [
+        7
+      ],
+      "about": "The 11 bytes of the earlier call are read back and hashed, and the first request asks for the rest.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "alpha beta ",
+        "resumeFrom": 11
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "resume-with-the-wrong-bytes",
+      "rules": [
+        7,
+        3
+      ],
+      "about": "The bytes of the earlier call are not the beginning of the content. The gateway that delivered the rest is not blamed for them: everything is fetched again from 0, the same gateway included.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "ALPHA BETA ",
+        "resumeFrom": 11
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma ",
+            "delta"
+          ]
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "resume-cuts-what-lies-beyond",
+      "rules": [
+        7
+      ],
+      "about": "The target holds more than resumeFrom names. What lies beyond is cut off before anything is written, or it would stay behind the content.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "alpha beta and the tail of an older, longer file",
+        "resumeFrom": 11
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-call-without-resume-empties-the-target",
+      "rules": [
+        7
+      ],
+      "about": "Without resumeFrom nothing of what the target holds is part of the content.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "what an older file left behind, longer than the content"
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "refused-content-does-not-stay",
+      "rules": [
+        7,
+        3
+      ],
+      "about": "Every source was refused: the target is empty, and there is nothing to resume from.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "ALPHA BETA GAMMA DELTA"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "resume-from-more-than-the-target-holds",
+      "rules": [
+        7
+      ],
+      "about": "The caller names bytes that are not there. That is its own mistake: an input error, before any request, and the target is left as it was.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "alpha",
+        "resumeFrom": 11
+      },
+      "exchanges": [],
+      "ends": {
+        "error": "input",
+        "field": "resumeFrom",
+        "target": "alpha",
+        "progress": []
+      }
+    },
+    {
+      "name": "the-target-fails",
+      "rules": [
+        7
+      ],
+      "about": "The second write fails. The call ends with the error of the target, and no other gateway is asked.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "targetFailsAtWrite": 2
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta ",
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "error": "target",
+        "target": "alpha ",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "content-of-exactly-the-limit",
+      "rules": [
+        5
+      ],
+      "about": "limits.maxFetchBytes is the largest content that is accepted: 22 bytes pass a limit of 22.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchBytes": 22
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta ",
+            "gamma ",
+            "delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "content-one-byte-over-the-limit",
+      "rules": [
+        5,
+        7
+      ],
+      "about": "The 22nd byte is one more than the limit of 21, and no size was announced. No source delivered the content and one had too many bytes: the call ends with the limit, and the target is empty.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchBytes": 21
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha ",
+            "beta ",
+            "gamma ",
+            "delt",
+            "a"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "limit",
+        "limit": "maxFetchBytes",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "tooLarge"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 6,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 21,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an-announced-size-over-the-limit",
+      "rules": [
+        5,
+        7
+      ],
+      "about": "The answer announces 22 bytes and 21 are accepted: nothing of its body is read. It counts as a gateway with too many bytes.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchBytes": 21
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta ",
+            "gamma ",
+            "delt",
+            "a"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "limit",
+        "limit": "maxFetchBytes",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "tooLarge"
+          }
+        ],
+        "target": "",
+        "progress": []
+      }
+    },
+    {
+      "name": "the-limit-counts-the-content-not-the-request",
+      "rules": [
+        5,
+        1
+      ],
+      "about": "No answer announces a size, and neither is longer than 21 bytes, but the content they make up is.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchBytes": 21
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/*",
+          "body": [
+            "gamma ",
+            "delt",
+            "a"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "limit",
+        "limit": "maxFetchBytes",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "tooLarge"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 6,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 17,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 21,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an-announced-continuation-over-the-limit",
+      "rules": [
+        5,
+        1
+      ],
+      "about": "The first answer brought 11 of the 21 bytes that are accepted. The continuation announces 11 more, one too many: nothing of its body is read.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchBytes": 21
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "breaksOff": true
+        },
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "range": "bytes=11-",
+          "status": 206,
+          "contentRange": "bytes 11-21/22",
+          "contentLength": 11,
+          "body": [
+            "gamma ",
+            "delt",
+            "a"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "limit",
+        "limit": "maxFetchBytes",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "tooLarge"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 6,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a-gateway-with-too-many-bytes-is-passed-over",
+      "rules": [
+        5,
+        3
+      ],
+      "about": "More bytes than the limit is a failure of that gateway, not of the call: the target is emptied and the next gateway starts from 0.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "limits": {
+          "maxFetchBytes": 22
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "body": [
+            "alpha beta gamma delta",
+            " and more"
+          ]
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "tooLarge"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty-content",
+      "rules": [
+        1,
+        8
+      ],
+      "about": "Content of no bytes is complete when the answer ends, and it is judged like any other. Nothing is written, so progress is not called.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "blake2b-256": "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 0,
+          "body": []
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 0,
+        "failures": [],
+        "target": "",
+        "progress": []
+      }
+    },
+    {
+      "name": "an-empty-answer-is-not-the-content",
+      "rules": [
+        3
+      ],
+      "about": "An empty body is complete content too, and it fails the hashes.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 0,
+          "body": []
+        },
+        {
+          "url": "https://ar-two.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-two.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-two.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "cancelled-before-the-call",
+      "rules": [
+        7
+      ],
+      "about": "A call that starts cancelled makes no request and does not touch the target.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        },
+        "target": "alpha ",
+        "resumeFrom": 6,
+        "cancelled": true
+      },
+      "exchanges": [],
+      "ends": {
+        "error": "cancel",
+        "target": "alpha ",
+        "progress": []
+      }
+    },
+    {
+      "name": "cancelled-while-a-body-arrives",
+      "rules": [
+        7,
+        1
+      ],
+      "about": "Cancelling is not a body that broke off: nothing is asked again, the call ends with an error of its own, and the target holds what was written.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example",
+          "https://ar-two.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha ",
+            "beta "
+          ],
+          "cancel": true
+        }
+      ],
+      "ends": {
+        "error": "cancel",
+        "target": "alpha beta ",
+        "progress": [
+          {
+            "received": 6,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          },
+          {
+            "received": 11,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "every-hash-must-match",
+      "rules": [
+        3
+      ],
+      "about": "The first hash is right and the second is not. Checking one of them is not enough.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "3ed6bf9f685fe470ac69c312aaf4828bd68e43ce9a6e2800919c476874d0539f"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "refused"
+          }
+        ],
+        "target": "",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "one-hash-is-enough",
+      "rules": [
+        3
+      ],
+      "about": "A record may commit to one algorithm only.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an-unknown-algorithm-is-left-out",
+      "rules": [
+        3
+      ],
+      "about": "An algorithm the SDK does not compute can neither confirm nor refute the bytes: the others decide.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "sha3-256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "no-algorithm-that-is-computed",
+      "rules": [
+        3
+      ],
+      "about": "With nothing to check the bytes against, there is nothing to download for: an input error, before any request.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha3-256": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      "exchanges": [],
+      "ends": {
+        "error": "input",
+        "field": "expected.hashes",
+        "target": "",
+        "progress": []
+      }
+    },
+    {
+      "name": "a-digest-of-the-wrong-length",
+      "rules": [
+        3
+      ],
+      "about": "A digest of 31 bytes is not a SHA-256 digest.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b1"
+          }
+        }
+      },
+      "exchanges": [],
+      "ends": {
+        "error": "input",
+        "field": "expected.hashes.sha2-256",
+        "target": "",
+        "progress": []
+      }
+    },
+    {
+      "name": "uris-that-are-not-fetched",
+      "rules": [
+        5
+      ],
+      "about": "A URI of another scheme, and an ipfs:// URI when no IPFS gateway is configured, are named and passed over.",
+      "input": {
+        "uris": [
+          "https://files.example/alpha.txt",
+          "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 200,
+          "contentLength": 22,
+          "body": [
+            "alpha beta gamma delta"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "complete",
+        "uri": "ar://download-vectors-content-of-22-bytes-000000",
+        "gateway": "https://ar-one.example",
+        "received": 22,
+        "failures": [
+          {
+            "uri": "https://files.example/alpha.txt",
+            "reason": "declined"
+          },
+          {
+            "uri": "ipfs://bafkreidwmxt3stac2i7nom4mhlrmitv7atsdg4hgdxuqpm2pg35wuqvrhm",
+            "reason": "declined"
+          }
+        ],
+        "target": "alpha beta gamma delta",
+        "progress": [
+          {
+            "received": 22,
+            "total": 22,
+            "gateway": "https://ar-one.example"
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing-to-fetch",
+      "rules": [
+        5
+      ],
+      "about": "A claim without a URI has no source. That is an outcome, not an error.",
+      "input": {
+        "uris": [],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 0,
+        "failures": [],
+        "target": "",
+        "progress": []
+      }
+    },
+    {
+      "name": "the-same-address-twice-is-asked-once",
+      "rules": [
+        5
+      ],
+      "about": "Two URIs that name the same address are one source.",
+      "input": {
+        "uris": [
+          "ar://download-vectors-content-of-22-bytes-000000",
+          "ar://download-vectors-content-of-22-bytes-000000"
+        ],
+        "arweaveGatewayChain": [
+          "https://ar-one.example"
+        ],
+        "expected": {
+          "hashes": {
+            "sha2-256": "7665e7b94c02d23ed7338c3ae2c44ebf04e43370e61de907b34f36fb6a42b13b",
+            "blake2b-256": "bc3b9f5235dec908571fd4163144460e594bd8574b7420b7411f46d5eeba080e"
+          }
+        }
+      },
+      "exchanges": [
+        {
+          "url": "https://ar-one.example/download-vectors-content-of-22-bytes-000000",
+          "status": 404,
+          "contentLength": 9,
+          "body": [
+            "Not Found"
+          ]
+        }
+      ],
+      "ends": {
+        "outcome": "unavailable",
+        "received": 0,
+        "failures": [
+          {
+            "uri": "ar://download-vectors-content-of-22-bytes-000000",
+            "gateway": "https://ar-one.example",
+            "reason": "unreachable"
+          }
+        ],
+        "target": "",
+        "progress": []
+      }
+    }
+  ]
+}

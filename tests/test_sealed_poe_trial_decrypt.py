@@ -25,6 +25,7 @@ from cardanowall._crypto.sealed_poe import (
     ecies_sealed_poe_trial_decrypt,
     ecies_sealed_poe_wrap,
 )
+from cardanowall.testing import ecies_sealed_poe_wrap_deterministic
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "sealed-poe"
 
@@ -37,23 +38,20 @@ def _priv(seed: int) -> bytes:
     return bytes((seed + i) & 0xFF for i in range(32))
 
 
-def test_kind_constants() -> None:
-    assert TRIAL_DECRYPT_KIND_MATCH == "match"
-    assert TRIAL_DECRYPT_KIND_NO_MATCH == "no_match"
-
-
 def test_trial_decrypt_match_reports_slot_and_cek() -> None:
     privs = [_priv(0x10), _priv(0x20), _priv(0x30)]
     publics = [x25519_public_key(p) for p in privs]
     plaintext = b"trial decrypt match"
     hashes = _hashes_for(plaintext)
     cek = b"\x6c" * 32
-    out = ecies_sealed_poe_wrap(
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=plaintext,
         recipient_public_keys=publics,
         hashes=hashes,
+        kem="x25519",
         cek=cek,
-        skip_shuffle=True,
+        nonce=bytes(range(24)),
+        ephemeral_secrets=[_priv(0x40), _priv(0x50), _priv(0x60)],
     )
     for idx, priv in enumerate(privs):
         res = ecies_sealed_poe_trial_decrypt(
@@ -71,6 +69,7 @@ def test_trial_decrypt_no_match_for_stranger() -> None:
         plaintext=plaintext,
         recipient_public_keys=[x25519_public_key(_priv(0x40))],
         hashes=hashes,
+        kem="x25519",
     )
     res = ecies_sealed_poe_trial_decrypt(
         envelope=out.envelope, hashes=hashes, recipient_secret_keys=[_priv(0x41)]
@@ -87,7 +86,9 @@ def test_trial_decrypt_forged_mac_is_no_match() -> None:
     pub = x25519_public_key(recipient_priv)
     plaintext = bytes([0xAB] * 16)
     hashes = _hashes_for(plaintext)
-    wrapped = ecies_sealed_poe_wrap(plaintext=plaintext, recipient_public_keys=[pub], hashes=hashes)
+    wrapped = ecies_sealed_poe_wrap(
+        plaintext=plaintext, recipient_public_keys=[pub], hashes=hashes, kem="x25519"
+    )
     tampered_mac = bytearray(wrapped.envelope.slots_mac)
     tampered_mac[0] ^= 0xFF
     tampered = SealedEnvelope(
@@ -112,7 +113,10 @@ def test_trial_decrypt_hashes_splice_is_no_match() -> None:
     plaintext = b"trial splice"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(priv)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(priv)],
+        hashes=hashes,
+        kem="x25519",
     )
     res = ecies_sealed_poe_trial_decrypt(
         envelope=out.envelope,
@@ -127,7 +131,10 @@ def test_trial_decrypt_multi_priv_short_circuits_on_match() -> None:
     plaintext = b"rotation scan"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(holder)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(holder)],
+        hashes=hashes,
+        kem="x25519",
     )
     privs = [_priv(0x61), _priv(0x62), holder, _priv(0x63)]
     privs_attempted: list[int] = []
@@ -150,7 +157,9 @@ def test_trial_decrypt_constant_time_across_slots() -> None:
     publics = [x25519_public_key(p) for p in privs]
     plaintext = b"constant-time scan"
     hashes = _hashes_for(plaintext)
-    out = ecies_sealed_poe_wrap(plaintext=plaintext, recipient_public_keys=publics, hashes=hashes)
+    out = ecies_sealed_poe_wrap(
+        plaintext=plaintext, recipient_public_keys=publics, hashes=hashes, kem="x25519"
+    )
     for idx in (0, n // 2, n - 1):
         slots_attempted: list[int] = []
         res = ecies_sealed_poe_trial_decrypt(
@@ -167,7 +176,10 @@ def test_trial_decrypt_rejects_empty_recipient_keys() -> None:
     plaintext = b"empty keys"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(_priv(0x66))], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(_priv(0x66))],
+        hashes=hashes,
+        kem="x25519",
     )
     with pytest.raises(EciesSealedPoeError):
         ecies_sealed_poe_trial_decrypt(
@@ -180,7 +192,10 @@ def test_trial_decrypt_rejects_bad_nonce_length() -> None:
     hashes = _hashes_for(plaintext)
     priv = _priv(0x68)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(priv)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(priv)],
+        hashes=hashes,
+        kem="x25519",
     )
     bad = SealedEnvelope(
         scheme=out.envelope.scheme,

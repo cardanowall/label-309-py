@@ -39,6 +39,8 @@ from cardanowall.client.sealed import SealPrepareError, SubmitSealedError
 from cardanowall.merkle import merkle_sha2_256_root
 from cardanowall.poe_standard import validate
 
+from ._gateway_stub import multipart_file
+
 # Opaque bearer token — forwarded verbatim, never parsed by the client.
 FIXTURE_API_KEY = "opaque-bearer-fixture-token"
 QUOTE_ID = "01956b41-7c00-7000-8000-000000000001"
@@ -89,10 +91,18 @@ PUBLISH_BODY: dict[str, Any] = {
 }
 
 
-def _uploads_response(uri: str) -> dict[str, Any]:
-    return {
-        "uploads": [{"idx": 0, "ok": True, "uri": uri, "sha256": "00" * 32, "bytes": 42}],
+def _uploads_response(uri: str, request: httpx.Request) -> dict[str, Any]:
+    """The gateway's answer to a stored upload: it names the digest and the
+    size of the file it received."""
+    stored = multipart_file(request.content)
+    entry = {
+        "idx": 0,
+        "ok": True,
+        "uri": uri,
+        "sha256": hashlib.sha256(stored).hexdigest(),
+        "bytes": len(stored),
     }
+    return {"uploads": [entry]}
 
 
 # The internally quoting helpers (publish_sealed, publish_merkle) fetch their
@@ -346,7 +356,7 @@ def test_publish_sealed_encrypts_uploads_publishes_with_ar_uri() -> None:
                 data_start = tail.find(b"\r\n\r\n") + 4
                 data_end = tail.find(b"\r\n--")
                 seen["ciphertext"] = tail[data_start:data_end]
-                return httpx.Response(200, json=_uploads_response(ar_uri))
+                return httpx.Response(200, json=_uploads_response(ar_uri, req))
             if req.method == "POST" and req.url.path == "/api/v1/poe/publish":
                 seen["publish_body"] = json.loads(req.content)
                 return httpx.Response(202, json=PUBLISH_BODY)
@@ -499,7 +509,7 @@ def test_publish_merkle_binds_root_and_leaf_count() -> None:
             if req.url.path == "/api/v1/poe/quote":
                 return httpx.Response(200, json=QUOTE_BODY)
             if req.url.path == "/api/v1/poe/uploads":
-                return httpx.Response(200, json=_uploads_response(ar_uri))
+                return httpx.Response(200, json=_uploads_response(ar_uri, req))
             if req.url.path == "/api/v1/poe/publish":
                 seen["publish_body"] = json.loads(req.content)
                 return httpx.Response(202, json=PUBLISH_BODY)
@@ -542,7 +552,7 @@ def test_publish_merkle_threads_supersedes_into_the_record() -> None:
             if req.url.path == "/api/v1/poe/quote":
                 return httpx.Response(200, json=QUOTE_BODY)
             if req.url.path == "/api/v1/poe/uploads":
-                return httpx.Response(200, json=_uploads_response(ar_uri))
+                return httpx.Response(200, json=_uploads_response(ar_uri, req))
             if req.url.path == "/api/v1/poe/publish":
                 seen["publish_body"] = json.loads(req.content)
                 return httpx.Response(202, json=PUBLISH_BODY)
@@ -789,7 +799,7 @@ def test_publish_sealed_defaults_to_hybrid_kem_and_round_trips() -> None:
                 data_start = tail.find(b"\r\n\r\n") + 4
                 data_end = tail.find(b"\r\n--")
                 seen["ciphertext"] = tail[data_start:data_end]
-                return httpx.Response(200, json=_uploads_response(ar_uri))
+                return httpx.Response(200, json=_uploads_response(ar_uri, req))
             if req.method == "POST" and req.url.path == "/api/v1/poe/publish":
                 seen["publish_body"] = json.loads(req.content)
                 return httpx.Response(202, json=PUBLISH_BODY)
@@ -882,7 +892,7 @@ def test_publish_sealed_classical_kem_opt_out_emits_epk_slots() -> None:
                 data_start = tail.find(b"\r\n\r\n") + 4
                 data_end = tail.find(b"\r\n--")
                 seen["ciphertext"] = tail[data_start:data_end]
-                return httpx.Response(200, json=_uploads_response(ar_uri))
+                return httpx.Response(200, json=_uploads_response(ar_uri, req))
             if req.url.path == "/api/v1/poe/publish":
                 seen["publish_body"] = json.loads(req.content)
                 return httpx.Response(202, json=PUBLISH_BODY)
@@ -996,20 +1006,7 @@ def test_publish_merkle_small_leaves_list_stays_single_shot_with_chunk_bytes() -
             if req.url.path == "/api/v1/poe/quote":
                 return httpx.Response(200, json=QUOTE_BODY)
             if req.url.path == "/api/v1/poe/uploads":
-                return httpx.Response(
-                    200,
-                    json={
-                        "uploads": [
-                            {
-                                "idx": 0,
-                                "ok": True,
-                                "uri": "ar://leaves-list",
-                                "sha256": "00" * 32,
-                                "bytes": 128,
-                            }
-                        ],
-                    },
-                )
+                return httpx.Response(200, json=_uploads_response("ar://" + "L" * 43, req))
             return httpx.Response(202, json=PUBLISH_BODY)
 
         async with _client_with_handler(handler) as client:
@@ -1017,7 +1014,7 @@ def test_publish_merkle_small_leaves_list_stays_single_shot_with_chunk_bytes() -
                 leaves=[hashlib.sha256(bytes([i])).digest() for i in range(3)],
                 chunk_bytes=8_388_608,
             )
-        assert out["ar_uri"] == "ar://leaves-list"
+        assert out["ar_uri"] == "ar://" + "L" * 43
         assert routes == ["/api/v1/poe/quote", "/api/v1/poe/uploads", "/api/v1/poe/publish"]
 
     asyncio.run(run())

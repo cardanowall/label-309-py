@@ -1,0 +1,473 @@
+{
+  "description": "Host canonicalisation and deny-list decisions. An entry of localhost covers its subdomains, 127.0.0.0/8, the unspecified and loopback addresses of both families and 169.254.169.254; an entry of 127.0.0.1 covers 127.0.0.0/8.",
+  "canonical": [
+    {
+      "host": "Example.COM",
+      "canonical": "example.com"
+    },
+    {
+      "host": "example.com.",
+      "canonical": "example.com"
+    },
+    {
+      "host": "127.1",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "127.0.1",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "2130706433",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "0x7f000001",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "0x7f.1",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "0177.0.0.1",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "0x7F.0X0.0.1",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "127.0.0.1.",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "0",
+      "canonical": "0.0.0.0"
+    },
+    {
+      "host": "10.1.2.3",
+      "canonical": "10.1.2.3"
+    },
+    {
+      "host": "[::1]",
+      "canonical": "::1"
+    },
+    {
+      "host": "::1",
+      "canonical": "::1"
+    },
+    {
+      "host": "[0:0:0:0:0:0:0:1]",
+      "canonical": "::1"
+    },
+    {
+      "host": "[2001:DB8:0:0:1:0:0:1]",
+      "canonical": "2001:db8::1:0:0:1"
+    },
+    {
+      "host": "[::ffff:127.0.0.1]",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "[::ffff:7f00:1]",
+      "canonical": "127.0.0.1"
+    },
+    {
+      "host": "[::ffff:a01:203]",
+      "canonical": "10.1.2.3"
+    },
+    {
+      "host": "[2001:db8::]",
+      "canonical": "2001:db8::"
+    },
+    {
+      "host": "b\u00fccher.example",
+      "canonical": "xn--bcher-kva.example"
+    },
+    {
+      "host": "xn--bcher-kva.example",
+      "canonical": "xn--bcher-kva.example"
+    },
+    {
+      "host": "a_b.example",
+      "canonical": "a_b.example"
+    }
+  ],
+  "decisions": [
+    {
+      "name": "exact",
+      "denyHosts": [
+        "operator.example"
+      ],
+      "url": "https://operator.example/x",
+      "denied": true
+    },
+    {
+      "name": "other-host",
+      "denyHosts": [
+        "operator.example"
+      ],
+      "url": "https://other.example/x",
+      "denied": false
+    },
+    {
+      "name": "exact-does-not-cover-subdomains",
+      "denyHosts": [
+        "operator.example"
+      ],
+      "url": "https://a.operator.example/",
+      "denied": false
+    },
+    {
+      "name": "suffix-of-a-longer-name",
+      "denyHosts": [
+        "operator.example"
+      ],
+      "url": "https://notoperator.example/",
+      "denied": false
+    },
+    {
+      "name": "upper-case-url",
+      "denyHosts": [
+        "operator.example"
+      ],
+      "url": "https://OPERATOR.Example/",
+      "denied": true
+    },
+    {
+      "name": "upper-case-entry",
+      "denyHosts": [
+        "Operator.EXAMPLE"
+      ],
+      "url": "https://operator.example/",
+      "denied": true
+    },
+    {
+      "name": "trailing-dot-url",
+      "denyHosts": [
+        "operator.example"
+      ],
+      "url": "https://operator.example./",
+      "denied": true
+    },
+    {
+      "name": "trailing-dot-entry",
+      "denyHosts": [
+        "operator.example."
+      ],
+      "url": "https://operator.example/",
+      "denied": true
+    },
+    {
+      "name": "wildcard-subdomain",
+      "denyHosts": [
+        "*.operator.example"
+      ],
+      "url": "https://a.operator.example/",
+      "denied": true
+    },
+    {
+      "name": "wildcard-deep-subdomain",
+      "denyHosts": [
+        "*.operator.example"
+      ],
+      "url": "https://a.b.operator.example/",
+      "denied": true
+    },
+    {
+      "name": "wildcard-does-not-cover-the-apex",
+      "denyHosts": [
+        "*.operator.example"
+      ],
+      "url": "https://operator.example/",
+      "denied": false
+    },
+    {
+      "name": "wildcard-trailing-dot",
+      "denyHosts": [
+        "*.operator.example."
+      ],
+      "url": "https://a.operator.example./",
+      "denied": true
+    },
+    {
+      "name": "wildcard-is-label-aligned",
+      "denyHosts": [
+        "*.operator.example"
+      ],
+      "url": "https://aoperator.example/",
+      "denied": false
+    },
+    {
+      "name": "international-name-as-entry",
+      "denyHosts": [
+        "b\u00fccher.example"
+      ],
+      "url": "https://xn--bcher-kva.example/",
+      "denied": true
+    },
+    {
+      "name": "international-name-in-url",
+      "denyHosts": [
+        "xn--bcher-kva.example"
+      ],
+      "url": "https://b\u00fccher.example/",
+      "denied": true
+    },
+    {
+      "name": "user-info-is-not-the-host",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "https://localhost@example.com/",
+      "denied": false
+    },
+    {
+      "name": "host-behind-user-info",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "https://example.com@localhost/",
+      "denied": true
+    },
+    {
+      "name": "port-is-ignored",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://localhost:8080/",
+      "denied": true
+    },
+    {
+      "name": "host-in-path",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "https://example.com/localhost",
+      "denied": false
+    },
+    {
+      "name": "localhost-covers-subdomain",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://a.localhost/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-subdomain-trailing-dot",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://a.localhost./",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-loopback-v4",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://127.0.0.1/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-loopback-v4-block",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://127.9.8.7/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-decimal-v4",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://2130706433/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-hex-v4",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://0x7f000001/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-short-v4",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://127.1/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-octal-v4",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://0177.0.0.1/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-unspecified-v4",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://0.0.0.0/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-unspecified-v4-short",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://0/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-loopback-v6",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://[::1]/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-loopback-v6-long",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://[0:0:0:0:0:0:0:1]/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-unspecified-v6",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://[::]/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-mapped-v4",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://[::ffff:127.0.0.1]/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-mapped-v4-hex",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://[::ffff:7f00:1]/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-mapped-unspecified",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://[::ffff:0:0]/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-cloud-metadata",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://169.254.169.254/",
+      "denied": true
+    },
+    {
+      "name": "localhost-covers-cloud-metadata-decimal",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://2852039166/",
+      "denied": true
+    },
+    {
+      "name": "localhost-does-not-cover-a-name-that-ends-alike",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "https://notlocalhost/",
+      "denied": false
+    },
+    {
+      "name": "localhost-does-not-cover-private-ranges",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://10.0.0.1/",
+      "denied": false
+    },
+    {
+      "name": "localhost-does-not-cover-128",
+      "denyHosts": [
+        "localhost"
+      ],
+      "url": "http://128.0.0.1/",
+      "denied": false
+    },
+    {
+      "name": "127.0.0.1-covers-its-block",
+      "denyHosts": [
+        "127.0.0.1"
+      ],
+      "url": "http://127.200.0.1/",
+      "denied": true
+    },
+    {
+      "name": "127.0.0.1-covers-other-spellings",
+      "denyHosts": [
+        "127.0.0.1"
+      ],
+      "url": "http://2130706433/",
+      "denied": true
+    },
+    {
+      "name": "127.0.0.1-does-not-cover-the-name",
+      "denyHosts": [
+        "127.0.0.1"
+      ],
+      "url": "http://localhost/",
+      "denied": false
+    },
+    {
+      "name": "address-entry-in-another-spelling",
+      "denyHosts": [
+        "0x0a.0.0.1"
+      ],
+      "url": "http://10.0.0.1/",
+      "denied": true
+    },
+    {
+      "name": "v6-entry-in-brackets",
+      "denyHosts": [
+        "[2001:db8::1]"
+      ],
+      "url": "http://[2001:DB8:0:0:0:0:0:1]/",
+      "denied": true
+    },
+    {
+      "name": "v6-entry-without-brackets",
+      "denyHosts": [
+        "2001:db8::1"
+      ],
+      "url": "http://[2001:db8::1]/",
+      "denied": true
+    },
+    {
+      "name": "empty-list",
+      "denyHosts": [],
+      "url": "http://localhost/",
+      "denied": false
+    }
+  ]
+}

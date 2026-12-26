@@ -1,14 +1,15 @@
 """Pins the prepared-seal cross-SDK parity vectors
-(``tests/fixtures/prepared-seal/``): the exact ``prepared_seal_json_v1``
-serialization (recipient path), the fingerprint, the per-item derivations, and
-the record bytes a deterministic ``seal_prepare`` run produces. The Rust and
-TypeScript SDKs assert byte-identical values from mirrored copies of the same
-fixtures, so the portable artifact cannot drift between implementations.
+(``tests/fixtures/prepared-seal/``): the exact portable serialization
+(``prepared_seal_json_v1`` for a recipient seal,
+``prepared_passphrase_seal_json_v1`` for a passphrase seal), the fingerprint,
+the per-item ids, and the record bytes a deterministic prepare run produces.
+The Rust and TypeScript SDKs assert byte-identical values from mirrored copies
+of the same fixtures, so the portable artifacts cannot drift between
+implementations.
 
 Five vectors: three recipient single/multi-item vectors, one recipient vector
 co-hashed under sha2-256 AND blake2b-256 (the multi-hash sealed-prepare path),
-and one client-level passphrase vector (the two-phase passphrase publish path,
-which has no portable ``to_json`` form — it pins the derived values only).
+and one passphrase vector.
 """
 
 from __future__ import annotations
@@ -26,13 +27,12 @@ from cardanowall._crypto.seed_derive import (
 )
 from cardanowall.client.sealed import (
     PassphraseKdfParams,
+    PreparedPassphraseSeal,
     PreparedSeal,
-    RngFill,
     encode_passphrase_sealed_record,
     encode_sealed_record,
-    passphrase_seal_prepare_with_rng,
-    seal_prepare_with_rng,
 )
+from cardanowall.testing import RngFill, passphrase_seal_prepare_with_rng, seal_prepare_with_rng
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "prepared-seal"
 
@@ -93,9 +93,6 @@ def _assert_recipient_vector(vector: dict[str, Any]) -> None:
     )
     assert prepared.prepared_sha256 == expected["prepared_sha256"]
     assert [item.item_id for item in prepared.items] == expected["item_ids"]
-    assert [
-        prepared.upload_idempotency_key(index) for index in range(len(prepared.items))
-    ] == expected["upload_idempotency_keys"]
 
     # The record bytes for the pinned uris, unsigned, no supersedes.
     assert vector["supersedes"] is None
@@ -124,18 +121,23 @@ def _assert_passphrase_vector(vector: dict[str, Any]) -> None:
     )
 
     expected = vector["expected"]
-    # The passphrase prepared seal has no recipient-blind portable form.
-    assert "prepared_seal_json" not in expected
+    assert prepared.to_json() == expected["prepared_seal_json"], (
+        "the portable serialization must match byte-for-byte"
+    )
     assert prepared.prepared_sha256 == expected["prepared_sha256"]
     assert [item.item_id for item in prepared.items] == expected["item_ids"]
-    assert [
-        prepared.upload_idempotency_key(index) for index in range(len(prepared.items))
-    ] == expected["upload_idempotency_keys"]
 
     assert vector["supersedes"] is None
     assert vector["signers"] is None
     record = asyncio.run(encode_passphrase_sealed_record(prepared, vector["uris"]))
     assert record.hex() == expected["record_hex"]
+
+    # A seal read back from the pinned serialization is the same seal, and
+    # assembles the same record: this is what lets another process finish it.
+    parsed = PreparedPassphraseSeal.from_json(expected["prepared_seal_json"])
+    assert parsed == prepared
+    reassembled = asyncio.run(encode_passphrase_sealed_record(parsed, vector["uris"]))
+    assert reassembled.hex() == expected["record_hex"]
 
 
 @pytest.mark.parametrize(
@@ -151,8 +153,8 @@ def _assert_passphrase_vector(vector: dict[str, Any]) -> None:
         # MAC, changing the fingerprint and record bytes but staying identical
         # across SDKs.
         "single-item-cohash-mlkem768x25519.json",
-        # Client-level passphrase two-phase prepare: an Argon2id `passphrase`
-        # envelope, the `pwseal1-` upload key, and no portable to_json form.
+        # Passphrase prepare: an Argon2id `passphrase` envelope and its own
+        # portable form.
         "single-item-passphrase.json",
     ],
 )

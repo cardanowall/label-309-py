@@ -3,23 +3,25 @@
 Before reading anything out of a fetched transaction, the verifier MUST bind
 the fetched bytes to the caller-supplied transaction reference:
 
-  1. blake2b-256 over the transaction-body bytes — by ledger definition, the
-     transaction id — must equal the requested transaction hash;
+  1. blake2b-256 over the transaction-body bytes (by ledger definition, the
+     transaction id) must equal the requested transaction hash;
   2. blake2b-256 over the auxiliary-data bytes must equal the
      ``auxiliary_data_hash`` field of the now-verified body.
 
 Both digests are computed over the bytes EXACTLY as fetched, never over a
 re-encoding. A response that fails either check carries provably wrong bytes:
 the caller discards it and tries the next provider; if no provider survives,
-the run reports ``TX_INTEGRITY_MISMATCH`` — provider-attributable, verdict
+the run reports ``TX_INTEGRITY_MISMATCH``: provider-attributable, verdict
 ``unverifiable``, because no record bytes were ever obtained and the record
 cannot be condemned by bytes a provider fabricated.
 
-After the binding holds, every byte of the record body and of the surrounding
-transaction is cryptographically committed to the requested transaction hash;
-no explorer can substitute, amend, or truncate the record without producing a
-blake2b-256 second preimage. The chain facts the binding does NOT establish —
-inclusion, height, depth, slot, time — stay explorer-asserted.
+After the binding holds, every byte of the transaction body and of its
+auxiliary data, the record included, is committed to the requested
+transaction hash; no explorer can substitute, amend, or truncate the record
+without producing a blake2b-256 second preimage. Two things stay the word of
+the explorer. The witness set is not committed to: a witness that verifies is
+genuine, and one the explorer left out is not missed. And the chain facts
+(inclusion, height, depth, slot, time) are not in the transaction at all.
 """
 
 from __future__ import annotations
@@ -29,7 +31,12 @@ from typing import Literal
 
 from cardanowall._crypto.hash import blake2b_256
 
-from .cbor_walker import MalformedTxCborError, auxiliary_data_hash_from_tx_body
+from .cbor_walker import (
+    MalformedTxCborError,
+    TxComponents,
+    auxiliary_data_hash_from_tx_body,
+    slice_tx_components,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -91,7 +98,7 @@ def bind_transaction_bytes(
         return TxBindingOk()
 
     if committed is None:
-        # Auxiliary data present but the body never committed to it — such a
+        # Auxiliary data present but the body never committed to it: such a
         # transaction cannot exist on chain.
         return TxBindingFail(
             check="auxiliary_data_hash",
@@ -112,4 +119,45 @@ def bind_transaction_bytes(
     return TxBindingOk()
 
 
-__all__ = ["TxBindingFail", "TxBindingOk", "TxBindingResult", "bind_transaction_bytes"]
+@dataclass(frozen=True)
+class BoundTransaction:
+    """Transaction bytes that are the requested transaction."""
+
+    components: TxComponents
+
+
+@dataclass(frozen=True)
+class UnboundTransaction:
+    """``unreadable``: the bytes are not a transaction at all. ``mismatch``:
+    they are a transaction, but not the requested one."""
+
+    kind: Literal["unreadable", "mismatch"]
+    message: str
+
+
+def bind_transaction(tx_hash: str, tx_cbor: bytes) -> BoundTransaction | UnboundTransaction:
+    """Slice raw transaction bytes and bind them to the requested hash.
+    Nothing may be read out of a transaction before this holds."""
+    try:
+        components = slice_tx_components(tx_cbor)
+    except MalformedTxCborError as cause:
+        return UnboundTransaction("unreadable", f"the bytes are not a transaction ({cause})")
+    binding = bind_transaction_bytes(
+        requested_tx_hash_hex=tx_hash,
+        tx_body=components.tx_body,
+        auxiliary_data=components.auxiliary_data,
+    )
+    if isinstance(binding, TxBindingFail):
+        return UnboundTransaction("mismatch", binding.message)
+    return BoundTransaction(components)
+
+
+__all__ = [
+    "BoundTransaction",
+    "TxBindingFail",
+    "TxBindingOk",
+    "TxBindingResult",
+    "UnboundTransaction",
+    "bind_transaction",
+    "bind_transaction_bytes",
+]

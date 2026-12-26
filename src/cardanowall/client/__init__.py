@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from cardanowall._crypto.cose_sign1 import detach_cose_sign1
+
 from .account import AccountNamespace
+from .account_in_arrears_error import AccountInArrearsError
 from .batch_empty_error import BatchEmptyError
 from .batch_too_large_error import BatchTooLargeError
 from .forbidden_error import ForbiddenError
@@ -21,6 +24,7 @@ from .invalid_client_config_error import InvalidClientConfigError
 from .invalid_upload_receipt_error import InvalidUploadReceiptError
 from .label309_client import Label309Client
 from .malformed_cbor_error import MalformedCborError
+from .malformed_response_error import MalformedResponseError
 from .max_usd_exceeded_error import MaxUsdExceededError
 from .not_found_error import NotFoundError
 from .off_host_sign import (
@@ -37,6 +41,7 @@ from .poe import PoeNamespace
 from .poe_failed_error import PoeFailedError
 from .poe_wait_timeout_error import PoeWaitTimeoutError
 from .publish import (
+    FileToStore,
     PublishContentInput,
     PublishError,
     PublishMerkleInput,
@@ -46,6 +51,8 @@ from .publish import (
     Signer,
     SupportedHashAlg,
     SupportedKem,
+    price_after_storing,
+    price_while_storing,
 )
 from .quote_already_consumed_error import QuoteAlreadyConsumedError
 from .quote_expired_error import QuoteExpiredError
@@ -53,15 +60,20 @@ from .quote_not_found_error import QuoteNotFoundError
 from .rate_limited_error import RateLimitedError
 from .record_not_found_error import RecordNotFoundError
 from .records import RecordsNamespace
+from .request_timeout_error import RequestTimeoutError
 from .resumable_source import ResumableSource, ResumableSourceInput, to_resumable_source
 from .resumable_upload import (
     RESUMABLE_CHUNK_BYTES,
     RESUMABLE_THRESHOLD_BYTES,
     ResumableUploadError,
     UploadCancelledError,
+    session_left_by,
 )
 from .sealed import (
+    PREPARED_PASSPHRASE_SEAL_JSON_VERSION,
     PREPARED_SEAL_JSON_VERSION,
+    OnUploaded,
+    OnUploadSession,
     PassphraseKdfParams,
     PreparedPassphraseItem,
     PreparedPassphraseSeal,
@@ -70,33 +82,29 @@ from .sealed import (
     PreparedSealJsonError,
     PublishPassphraseSealedInput,
     PublishSealedInput,
-    RngFill,
     SealedSubmission,
+    SealedUploadSession,
     SealPrepareError,
     SubmitSealedError,
     UploadReceipt,
     encode_passphrase_sealed_record,
     encode_sealed_record,
     passphrase_seal_prepare,
-    passphrase_seal_prepare_with_rng,
     passphrase_sealed_record,
-    publish_passphrase_sealed,
-    publish_sealed,
-    quote_prepared_passphrase_seal,
-    quote_prepared_seal,
     seal_prepare,
-    seal_prepare_with_rng,
     sealed_record,
-    submit_passphrase_sealed,
-    submit_sealed,
 )
 from .service_unavailable_error import ServiceUnavailableError
+from .transport import ClientTimeouts
 from .types import (
     PoeStatusSnapshot,
     QuoteBreakdown,
     QuoteResponse,
     RecordsCountInput,
     RecordsCountResponse,
+    RecordsFilter,
+    RecordsListInput,
+    UploadAcceptedEntry,
     UploadProgress,
     UploadResumableResult,
 )
@@ -104,12 +112,16 @@ from .unauthorized_error import UnauthenticatedError, UnauthorizedError
 from .validation_failed_error import ValidationFailedError
 
 __all__ = [
+    "PREPARED_PASSPHRASE_SEAL_JSON_VERSION",
     "PREPARED_SEAL_JSON_VERSION",
     "RESUMABLE_CHUNK_BYTES",
     "RESUMABLE_THRESHOLD_BYTES",
+    "AccountInArrearsError",
     "AccountNamespace",
     "BatchEmptyError",
     "BatchTooLargeError",
+    "ClientTimeouts",
+    "FileToStore",
     "ForbiddenError",
     "IdempotencyConflictError",
     "InsufficientFundsError",
@@ -121,9 +133,12 @@ __all__ = [
     "Label309Client",
     "Label309HttpError",
     "MalformedCborError",
+    "MalformedResponseError",
     "MaxUsdExceededError",
     "NotFoundError",
     "OffHostSignError",
+    "OnUploadSession",
+    "OnUploaded",
     "PartialUploadError",
     "PassphraseKdfParams",
     "PoeFailedError",
@@ -154,13 +169,16 @@ __all__ = [
     "RecordNotFoundError",
     "RecordsCountInput",
     "RecordsCountResponse",
+    "RecordsFilter",
+    "RecordsListInput",
     "RecordsNamespace",
+    "RequestTimeoutError",
     "ResumableSource",
     "ResumableSourceInput",
     "ResumableUploadError",
-    "RngFill",
     "SealPrepareError",
     "SealedSubmission",
+    "SealedUploadSession",
     "ServiceUnavailableError",
     "Signer",
     "SubmitSealedError",
@@ -168,6 +186,7 @@ __all__ = [
     "SupportedKem",
     "UnauthenticatedError",
     "UnauthorizedError",
+    "UploadAcceptedEntry",
     "UploadCancelledError",
     "UploadProgress",
     "UploadReceipt",
@@ -176,23 +195,19 @@ __all__ = [
     "assemble_cose_sign1",
     "assemble_cose_sign1_hashed",
     "build_to_sign",
+    "detach_cose_sign1",
     "encode_passphrase_sealed_record",
     "encode_sealed_record",
     "extract_problem_extensions",
     "parse_http_error",
     "passphrase_seal_prepare",
-    "passphrase_seal_prepare_with_rng",
     "passphrase_sealed_record",
     "prepare_sig_structure",
     "prepare_sig_structure_hashed",
-    "publish_passphrase_sealed",
-    "publish_sealed",
-    "quote_prepared_passphrase_seal",
-    "quote_prepared_seal",
+    "price_after_storing",
+    "price_while_storing",
     "seal_prepare",
-    "seal_prepare_with_rng",
     "sealed_record",
-    "submit_passphrase_sealed",
-    "submit_sealed",
+    "session_left_by",
     "to_resumable_source",
 ]

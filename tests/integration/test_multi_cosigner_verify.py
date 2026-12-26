@@ -35,7 +35,7 @@ from cardanowall.poe_standard import (
     encode_poe_record,
     encode_record_body_for_signing,
 )
-from cardanowall.verifier import verify_record_signatures
+from cardanowall.verifier import IssueSink, verify_record_signatures
 
 IDENTITY_SEED_HEX = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
 WALLET_SEED_HEX = "1111111111111111111111111111111111111111111111111111111111111111"
@@ -124,7 +124,7 @@ def test_identity_first_ordering_verifies_both_entries() -> None:
         PoeRecord,
         {**body, "sigs": [_build_identity_sig_entry(body), _build_wallet_sig_entry(body)]},
     )
-    out = verify_record_signatures(record)
+    out = verify_record_signatures(record=record, cardano_network="mainnet", issues=IssueSink())
     assert len(out) == 2
     assert out[0].verdict == "valid"
     assert out[0].signer_type == "in-signature-kid"
@@ -138,7 +138,7 @@ def test_wallet_first_ordering_verifies_both_entries() -> None:
         PoeRecord,
         {**body, "sigs": [_build_wallet_sig_entry(body), _build_identity_sig_entry(body)]},
     )
-    out = verify_record_signatures(record)
+    out = verify_record_signatures(record=record, cardano_network="mainnet", issues=IssueSink())
     assert len(out) == 2
     assert out[0].verdict == "valid"
     assert out[0].signer_type == "wallet-inline-key"

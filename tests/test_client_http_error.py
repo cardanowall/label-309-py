@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from cardanowall.client.account_in_arrears_error import AccountInArrearsError
 from cardanowall.client.batch_empty_error import BatchEmptyError
 from cardanowall.client.batch_too_large_error import BatchTooLargeError
 from cardanowall.client.forbidden_error import ForbiddenError
@@ -55,6 +56,17 @@ def _problem_body(**overrides: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Envelope projection
 # ---------------------------------------------------------------------------
+
+
+def test_the_status_is_that_of_the_response_and_not_that_of_the_body() -> None:
+    # A proxy answered 503 with the document of a refusal: the request may be
+    # repeated, and a caller that saw 422 would give it up for good.
+    err = parse_http_error(http_status=503, body=_problem_body(status=422))
+    assert err.http_status == 503
+    assert err.problem["status"] == 503
+
+    bare = parse_http_error(http_status=503, body={"title": "Down", "status": 422})
+    assert bare.code == "http-503"
 
 
 def test_envelope_preserves_verbatim_problem_and_projects_canonical_fields() -> None:
@@ -189,6 +201,44 @@ def test_insufficient_funds_projects_typed_bigint_usd_micro_fields() -> None:
     assert isinstance(err, InsufficientFundsError)
     assert err.balance_usd_micros == 50_000
     assert err.required_usd_micros == 180_000
+    assert err.top_up_url == "/billing/top-up"
+
+
+@pytest.mark.parametrize(
+    "code", ["insufficient-funds", "insufficient-storage-credit", "no-funding-grant"]
+)
+def test_all_three_402_funding_codes_map_to_insufficient_funds(code: str) -> None:
+    err = parse_http_error(
+        http_status=402,
+        body=_problem_body(
+            code=code,
+            status=402,
+            balance_usd_micros="50000",
+            required_usd_micros="180000",
+            top_up_url="/billing/top-up",
+        ),
+    )
+    assert isinstance(err, InsufficientFundsError)
+    assert err.code == code
+    assert err.balance_usd_micros == 50_000
+    assert err.required_usd_micros == 180_000
+
+
+def test_account_in_arrears_projects_negative_balance_and_is_not_a_funding_shortfall() -> None:
+    err = parse_http_error(
+        http_status=402,
+        body=_problem_body(
+            code="account-in-arrears",
+            status=402,
+            balance_usd_micros="-1250000",
+            top_up_url="/billing/top-up",
+        ),
+    )
+    assert isinstance(err, AccountInArrearsError)
+    # Arrears blocks every publish, so it must not be caught as the
+    # per-operation shortfall a caller might retry after a small top-up.
+    assert not isinstance(err, InsufficientFundsError)
+    assert err.balance_usd_micros == -1_250_000
     assert err.top_up_url == "/billing/top-up"
 
 
@@ -381,6 +431,7 @@ def test_request_id_threaded_through_to_typed_subclass() -> None:
         MalformedCborError,
         InternalServerError,
         InsufficientFundsError,
+        AccountInArrearsError,
         InsufficientScopeError,
         RateLimitedError,
         InvalidBodyError,

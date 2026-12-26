@@ -10,11 +10,13 @@ import pytest
 
 from cardanowall.client.account import AccountNamespace
 from cardanowall.client.label309_client import (
+    ClientTimeouts,
     InvalidClientConfigError,
     Label309Client,
 )
 from cardanowall.client.poe import PoeNamespace
 from cardanowall.client.records import RecordsNamespace
+from cardanowall.client.request_timeout_error import RequestTimeoutError
 
 # Opaque bearer token — the client forwards it verbatim and never parses it.
 FIXTURE_API_KEY = "opaque-bearer-fixture-token"
@@ -232,7 +234,7 @@ _SUFFIX_DRIVERS: dict[
     f"/records/{_PARITY_TX_HASH}": (lambda c: c.records.get(_PARITY_TX_HASH), {}),
     "/account/balance": (lambda c: c.account.balance(), {"balance_usd_micros": "0"}),
     "/poe/quote": (
-        lambda c: c.poe.quote(record_bytes=1, recipient_count=0, file_bytes_total=0),
+        lambda c: c.poe.quote(record_bytes=1, recipient_count=0, file_sizes=[]),
         _QUOTE_BODY,
     ),
     "/poe/publish": (
@@ -298,3 +300,86 @@ def test_base_url_join_matches_shared_cross_sdk_parity_matrix() -> None:
             assert captured["url"] == case["expected_url"], case["name"]
 
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# Time limits
+# ---------------------------------------------------------------------------
+
+
+def _calls(client: Label309Client) -> dict[str, Any]:
+    """One ordinary request of each namespace, keyed by the path it asks for."""
+    return {
+        "/records/" + "a" * 64: lambda: client.records.get("a" * 64),
+        "/records": lambda: client.records.list(),
+        "/account/balance": lambda: client.account.balance(),
+        "/poe/quote": lambda: client.poe.quote(record_bytes=10, recipient_count=0, file_sizes=[]),
+    }
+
+
+def test_every_namespace_gives_up_on_a_gateway_that_never_answers() -> None:
+    """The limit is the client's own: it holds although the caller's HTTP
+    client was built to wait forever."""
+
+    async def run() -> None:
+        async def never_answers(_request: httpx.Request) -> httpx.Response:
+            await asyncio.Event().wait()
+            raise AssertionError("unreachable")
+
+        http_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(never_answers),
+            timeout=None,  # noqa: S113
+        )
+        client = Label309Client(
+            api_key=FIXTURE_API_KEY,
+            base_url="https://gateway.example.com/api/v1",
+            http_client=http_client,
+            timeouts=ClientTimeouts(request_seconds=0.05),
+        )
+        try:
+            for path, call in _calls(client).items():
+                with pytest.raises(RequestTimeoutError) as excinfo:
+                    await call()
+                assert excinfo.value.endpoint == path
+                assert excinfo.value.timeout_seconds == 0.05
+                # A timeout is one, for callers that catch the builtin.
+                assert isinstance(excinfo.value, TimeoutError)
+        finally:
+            await http_client.aclose()
+
+    asyncio.run(run())
+
+
+def test_a_connection_is_given_ten_seconds_whatever_the_request_limit() -> None:
+    async def run() -> None:
+        seen: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(dict(request.extensions["timeout"]))
+            return httpx.Response(200, json=_RECORDS_LIST_BODY)
+
+        # The caller's client asks for other limits; the SDK's own apply.
+        http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=1.0)
+        async with Label309Client(
+            base_url="https://gateway.example.com/api/v1",
+            http_client=http_client,
+            timeouts=ClientTimeouts(request_seconds=900),
+        ) as client:
+            await client.records.list()
+        await http_client.aclose()
+
+        assert seen[0]["connect"] == 10.0
+        # Reading and writing are bounded by the limit of the whole request,
+        # not by a per-read timer that a slow but live upload would trip.
+        assert seen[0]["read"] is None
+        assert seen[0]["write"] is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("value", [0, -1, 0.0001, float("nan"), float("inf")])
+def test_a_time_limit_must_be_a_positive_duration(value: float) -> None:
+    with pytest.raises(InvalidClientConfigError):
+        ClientTimeouts(request_seconds=value)
+    with pytest.raises(InvalidClientConfigError):
+        ClientTimeouts(upload_seconds=value)

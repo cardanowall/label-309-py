@@ -13,8 +13,11 @@ from typing import Any
 import httpx
 import pytest
 
+from cardanowall.client.account_in_arrears_error import AccountInArrearsError
+from cardanowall.client.http_error import Label309HttpError
 from cardanowall.client.insufficient_funds_error import InsufficientFundsError
 from cardanowall.client.label309_client import Label309Client
+from cardanowall.client.poe_failed_error import PoeFailedError
 from cardanowall.client.quote_already_consumed_error import QuoteAlreadyConsumedError
 from cardanowall.client.quote_expired_error import QuoteExpiredError
 from cardanowall.client.quote_not_found_error import QuoteNotFoundError
@@ -77,7 +80,7 @@ def test_quote_posts_json_and_returns_opaque_price_lock() -> None:
             out = await client.poe.quote(
                 record_bytes=256,
                 recipient_count=1,
-                file_bytes_total=1_048_576,
+                file_sizes=[1_048_576],
             )
             assert out["quote_id"] == QUOTE_ID
             assert out["amount"] == "180000"
@@ -96,6 +99,36 @@ def test_quote_posts_json_and_returns_opaque_price_lock() -> None:
             "recipient_count": 1,
             "file_bytes_total": 1_048_576,
         }
+
+    asyncio.run(run())
+
+
+QUOTE_REQUESTS = json.loads(
+    (Path(__file__).parent / "fixtures" / "client" / "quote-request.json").read_text()
+)["cases"]
+
+
+@pytest.mark.parametrize("vector", QUOTE_REQUESTS, ids=lambda v: v["name"])
+def test_quote_describes_the_files_to_the_gateway(vector: dict[str, Any]) -> None:
+    async def run() -> None:
+        bodies: list[Any] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            bodies.append(json.loads(req.content))
+            return httpx.Response(200, json=QUOTE_BODY)
+
+        file_sizes = [size for size, count in vector["files"] for _ in range(count)]
+        async with _client_with_handler(handler) as client:
+            await client.poe.quote(record_bytes=300, recipient_count=2, file_sizes=file_sizes)
+
+        expected: dict[str, Any] = {
+            "record_bytes": 300,
+            "recipient_count": 2,
+            "file_bytes_total": vector["file_bytes_total"],
+        }
+        if vector["lists_sizes"]:
+            expected["file_sizes"] = file_sizes
+        assert bodies == [expected]
 
     asyncio.run(run())
 
@@ -119,7 +152,7 @@ def test_quote_503_pricing_outage_maps_to_service_unavailable() -> None:
 
         async with _client_with_handler(handler) as client:
             with pytest.raises(ServiceUnavailableError):
-                await client.poe.quote(record_bytes=256, recipient_count=0, file_bytes_total=0)
+                await client.poe.quote(record_bytes=256, recipient_count=0, file_sizes=[])
 
     asyncio.run(run())
 
@@ -193,10 +226,11 @@ def test_uploads_threads_idempotency_key_header() -> None:
     asyncio.run(run())
 
 
-def test_uploads_returns_partial_failure_response_verbatim() -> None:
-    """uploads() itself does NOT raise on per-file failures — callers see
-    the response and decide. publish_sealed / publish_merkle escalate to
-    PartialUploadError.
+def test_uploads_returns_all_three_outcome_kinds_as_the_gateway_gave_them() -> None:
+    """uploads() itself does NOT raise on a refused file, repeat a backend
+    that is momentarily unavailable, or follow an upload still being stored:
+    callers see the entries and decide. ``upload_resumable`` is the helper
+    that does those things.
     """
 
     async def run() -> None:
@@ -212,22 +246,25 @@ def test_uploads_returns_partial_failure_response_verbatim() -> None:
                 {
                     "idx": 1,
                     "ok": False,
-                    "error": {"code": "upload-failed", "detail": "arweave timeout"},
+                    "error": {"code": "service-unavailable", "detail": "arweave timeout"},
                 },
+                {"idx": 2, "accepted": True, "attempt_id": "0198f0c4-7b1e-7000-8000-000000000001"},
             ],
         }
+        requests: list[httpx.Request] = []
 
-        def handler(_req: httpx.Request) -> httpx.Response:
+        def handler(req: httpx.Request) -> httpx.Response:
+            requests.append(req)
             return httpx.Response(200, json=mixed)
 
         async with _client_with_handler(handler) as client:
             out = await client.poe.uploads(
                 target="arweave",
-                data=[b"\xaa", b"\xbb"],
+                data=[b"\xaa", b"\xbb", b"\xcc"],
             )
-            assert len(out["uploads"]) == 2
-            assert out["uploads"][0]["ok"] is True
-            assert out["uploads"][1]["ok"] is False
+        assert out == mixed
+        # One request: no retry of the unavailable file, no poll of the attempt.
+        assert len(requests) == 1
 
     asyncio.run(run())
 
@@ -253,10 +290,7 @@ def test_publish_posts_json_with_quote_id_and_hex_encodes_record() -> None:
             assert out["dedup_hit"] is False
 
         assert "/api/v1/poe/publish" in str(captured["url"])
-        body = captured["body"]
-        assert isinstance(body, dict)
-        assert body["record"] == "aabb"
-        assert body["quote_id"] == QUOTE_ID
+        assert captured["body"] == {"record": "aabb", "quote_id": QUOTE_ID}
 
     asyncio.run(run())
 
@@ -318,23 +352,84 @@ def test_publish_threads_idempotency_key_into_header() -> None:
     asyncio.run(run())
 
 
-def test_publish_forwards_signatures_verbatim() -> None:
+def test_publish_sends_the_record_and_the_quote_and_nothing_else() -> None:
     async def run() -> None:
         captured: dict[str, object] = {}
 
         def handler(req: httpx.Request) -> httpx.Response:
             captured["body"] = json.loads(req.content)
+            captured["idem"] = req.headers.get("idempotency-key")
             return httpx.Response(202, json=PUBLISH_BODY)
 
         async with _client_with_handler(handler) as client:
-            await client.poe.publish(
-                record="aa",
-                quote_id=QUOTE_ID,
-                signatures=[{"cose_sign1": "beef", "cose_key": "cafe"}],
-            )
-        body = captured["body"]
-        assert isinstance(body, dict)
-        assert body["signatures"] == [{"cose_sign1": "beef", "cose_key": "cafe"}]
+            await client.poe.publish(record="aa", quote_id=QUOTE_ID)
+        # A signature travels inside the record bytes; nothing rides beside them,
+        # and no key is sent that the caller did not give.
+        assert captured["body"] == {"record": "aa", "quote_id": QUOTE_ID}
+        assert captured["idem"] is None
+
+    asyncio.run(run())
+
+
+def test_publish_raises_when_the_gateway_reports_the_record_failed_for_good() -> None:
+    async def run() -> None:
+        failed = {**PUBLISH_BODY, "status": "permanent_failure"}
+
+        def handler(_req: httpx.Request) -> httpx.Response:
+            # 200: the same bytes were submitted before, and that record failed.
+            return httpx.Response(200, json=failed)
+
+        async with _client_with_handler(handler) as client:
+            with pytest.raises(PoeFailedError) as excinfo:
+                await client.poe.publish(record="aa", quote_id=QUOTE_ID)
+        assert excinfo.value.snapshot["id"] == PUBLISH_BODY["id"]
+        assert excinfo.value.snapshot["status"] == "failed"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503])
+def test_quote_and_publish_are_sent_once_whatever_the_failure(status: int) -> None:
+    async def run() -> None:
+        requests: list[str] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            requests.append(req.url.path)
+            return httpx.Response(status, json={"code": "x", "title": "x", "status": status})
+
+        async with _client_with_handler(handler) as client:
+            with pytest.raises(Label309HttpError):
+                await client.poe.quote(record_bytes=1, recipient_count=0, file_sizes=[])
+            with pytest.raises(Label309HttpError):
+                await client.poe.publish(record="aa", quote_id=QUOTE_ID)
+            with pytest.raises(Label309HttpError):
+                await client.poe.publish_batch(records=[{"record": "aa", "quote_id": QUOTE_ID}])
+            with pytest.raises(Label309HttpError):
+                await client.poe.uploads(target="arweave", data=[b"\xaa"])
+        # Each spends or reserves something: sending one again is the caller's call.
+        assert requests == [
+            "/api/v1/poe/quote",
+            "/api/v1/poe/publish",
+            "/api/v1/poe/publish-batch",
+            "/api/v1/poe/uploads",
+        ]
+
+    asyncio.run(run())
+
+
+def test_a_broken_exchange_on_publish_is_not_repeated() -> None:
+    async def run() -> None:
+        attempts = 0
+
+        def handler(_req: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            raise httpx.ConnectError("connection reset")
+
+        async with _client_with_handler(handler) as client:
+            with pytest.raises(httpx.ConnectError):
+                await client.poe.publish(record="aa", quote_id=QUOTE_ID)
+        assert attempts == 1
 
     asyncio.run(run())
 
@@ -527,12 +622,39 @@ def test_publish_batch_posts_json_with_quote_ids_and_hex_encodes_records() -> No
             assert out["balance_after_usd_micros"] == "4320000"
 
         assert "/api/v1/poe/publish-batch" in str(captured["url"])
-        body = captured["body"]
-        assert isinstance(body, dict)
-        assert body["records"][0]["record"] == "aa"
-        assert body["records"][0]["quote_id"] == QUOTE_ID
-        assert body["records"][1]["record"] == "bbcc"
-        assert body["records"][1]["quote_id"] == "01956b41-7c00-7000-8000-000000000002"
+        # Each record travels as its bytes and its quote, nothing beside them.
+        assert captured["body"] == {
+            "records": [
+                {"record": "aa", "quote_id": QUOTE_ID},
+                {"record": "bbcc", "quote_id": "01956b41-7c00-7000-8000-000000000002"},
+            ]
+        }
+
+    asyncio.run(run())
+
+
+def test_publish_batch_402_arrears_raises_account_in_arrears() -> None:
+    async def run() -> None:
+        def handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                402,
+                json={
+                    "type": "about:blank",
+                    "title": "Payment Required",
+                    "status": 402,
+                    "detail": "The account is in arrears.",
+                    "code": "account-in-arrears",
+                    "trace_id": "01977c00-0000-7000-8000-000000000000",
+                    "balance_usd_micros": "-1250000",
+                    "top_up_url": "/billing/top-up",
+                },
+            )
+
+        async with _client_with_handler(handler) as client:
+            with pytest.raises(AccountInArrearsError) as excinfo:
+                await client.poe.publish_batch(records=[{"record": "aa", "quote_id": QUOTE_ID}])
+            assert excinfo.value.balance_usd_micros == -1_250_000
+            assert excinfo.value.top_up_url == "/billing/top-up"
 
     asyncio.run(run())
 
@@ -616,7 +738,7 @@ def test_quote_parses_optional_breakdown_when_present() -> None:
 
         async with _client_with_handler(handler) as client:
             out = await client.poe.quote(
-                record_bytes=256, recipient_count=1, file_bytes_total=1_048_576
+                record_bytes=256, recipient_count=1, file_sizes=[1_048_576]
             )
         # Core fields plus the optional breakdown all survive.
         assert out["quote_id"] == QUOTE_ID

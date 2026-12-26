@@ -12,14 +12,21 @@ The reader owns the bytes (EventSource-style helpers cannot attach the
 ``authorization`` header): it decodes the stream incrementally, enforces the
 same safety limits as the gateway's parser (64 KiB per line, 256 KiB per
 event), and reconnects with jittered 1/2/5/15/30 s backoff on network errors,
-protocol violations, or a clean end before the target — resuming by id. A
-concurrent-stream 429 waits out ``retry-after`` (or the next backoff step,
-whichever is longer); any other definitive HTTP rejection raises the typed
-error immediately.
+protocol violations, a clean end before the target, or 90 seconds without a
+byte (the gateway pings every 30 s, so that much silence is a dead
+connection) — resuming by id. A passing refusal (408, 5xx, or the
+concurrent-stream 429) waits out ``retry-after`` or the next backoff step,
+whichever is longer; any other HTTP rejection raises the typed error
+immediately, and so does a failure reconnecting cannot fix (a configuration
+or certificate error).
+
+The stream has no time limit of its own; the caller's deadline bounds the
+whole wait.
 
 Raw engine statuses are normalised before evaluation: ``submitted`` reads as
 ``confirming`` and ``permanent_failure`` as ``failed``; unknown statuses pass
-through for forward compatibility.
+through for forward compatibility. A snapshot whose ``id`` is not the record
+asked for is not an answer to the wait and raises ``MalformedResponseError``.
 """
 
 from __future__ import annotations
@@ -30,13 +37,21 @@ import random
 import urllib.parse
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Literal, NoReturn
+from typing import Literal
 
 import httpx
 
-from .parse_http_error import parse_http_error
+from .malformed_response_error import MalformedResponseError
 from .poe_failed_error import PoeFailedError
+from .poe_status import STATUS_FAILED, normalize_status
 from .poe_wait_timeout_error import PoeWaitTimeoutError
+from .transport import (
+    ResolvedConfig,
+    http_error_from,
+    is_unrecoverable_exchange_failure,
+    open_stream,
+    parse_retry_after,
+)
 from .types import PoeStatusSnapshot
 
 # Parser safety limits, mirroring the gateway's SSE framing bounds. A single
@@ -51,22 +66,19 @@ _MAX_EVENT_BYTES = 262_144
 _BACKOFF_SECONDS = (1.0, 2.0, 5.0, 15.0, 30.0)
 _JITTER_FRACTION = 0.2
 
-# The stream stays open across long confirmation gaps bridged only by 30 s
-# pings, so the read side must not time out on its own — the caller's overall
-# deadline (asyncio.timeout) governs instead.
-_STREAM_TIMEOUT = httpx.Timeout(connect=10.0, read=None, write=10.0, pool=10.0)
+# How long a connection may deliver nothing, not even a keepalive, before it is
+# taken for dead and replaced. Three missed 30 s pings.
+_SILENCE_SECONDS = 90.0
+
+#: The deadline of a whole wait when the caller names none: 30 minutes. A
+#: record normally confirms within a few minutes; a wait without any bound
+#: would hang forever on one that never does.
+DEFAULT_WAIT_TIMEOUT_SECONDS = 1800.0
 
 # Async sleep hook for the backoff waits; module-level so tests can stub it.
 _sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
 PoeWaitTarget = Literal["submitted", "confirmed"]
-
-
-@dataclass(frozen=True)
-class _ResolvedConfig:
-    api_key: str | None
-    base_url: str
-    http_client: httpx.AsyncClient
 
 
 class _SseProtocolError(Exception):
@@ -155,18 +167,6 @@ class _SseParser:
         return event
 
 
-def _normalize_status(status: str) -> str:
-    """Collapse raw engine statuses onto the wire lifecycle: ``submitted`` is
-    the engine's post-submit state (already confirming from the client's view)
-    and ``permanent_failure`` is the engine spelling of ``failed``. Unknown
-    values pass through for forward compatibility."""
-    if status == "submitted":
-        return "confirming"
-    if status == "permanent_failure":
-        return "failed"
-    return status
-
-
 def _read_str(payload: dict[str, object], key: str) -> str | None:
     value = payload.get(key)
     return value if isinstance(value, str) else None
@@ -196,7 +196,7 @@ def _parse_snapshot(data: str) -> PoeStatusSnapshot | None:
         return None
     return {
         "id": _read_str(payload, "id") or "",
-        "status": _normalize_status(status),
+        "status": normalize_status(status),
         "tx_hash": _read_str(payload, "tx_hash"),
         "block_height": _read_int(payload, "block_height"),
         "block_time": _read_str(payload, "block_time"),
@@ -214,33 +214,6 @@ def _target_reached(status: str, target: PoeWaitTarget) -> bool:
     return status == "confirmed"
 
 
-def _retry_after_seconds(response: httpx.Response) -> float | None:
-    header = response.headers.get("retry-after")
-    if header is None:
-        return None
-    try:
-        return float(header)
-    except ValueError:
-        return None
-
-
-def _raise_typed(response: httpx.Response) -> NoReturn:
-    """Raise the typed error for a definitive (non-retryable) HTTP rejection.
-
-    The response body must already be read (``aread``) by the caller."""
-    try:
-        body = response.json()
-    except (json.JSONDecodeError, ValueError):
-        body = None
-    retry_after = _retry_after_seconds(response)
-    raise parse_http_error(
-        http_status=response.status_code,
-        body=body,
-        request_id=response.headers.get("x-request-id"),
-        retry_after_seconds=int(retry_after) if retry_after is not None else None,
-    )
-
-
 class _WaitState:
     """Progress shared with the timeout wrapper, so a deadline can surface the
     last snapshot seen before it fired."""
@@ -249,59 +222,65 @@ class _WaitState:
 
 
 async def wait_for_poe(
-    config: _ResolvedConfig,
+    config: ResolvedConfig,
     poe_id: str,
     *,
     target: PoeWaitTarget,
-    timeout: float | None = None,
+    timeout: float = DEFAULT_WAIT_TIMEOUT_SECONDS,
 ) -> PoeStatusSnapshot:
     """Stream ``GET /poe/events/{poe_id}`` until ``target`` (or a terminal
     state) is reached; the transport/retry contract is documented on the
     module. Raises :class:`PoeFailedError` on the terminal ``failed`` status
-    and :class:`PoeWaitTimeoutError` when ``timeout`` elapses first."""
+    and :class:`PoeWaitTimeoutError` when ``timeout`` (seconds) elapses first."""
     state = _WaitState()
-    if timeout is None:
-        return await _wait_loop(config, poe_id, target, state)
+    deadline = asyncio.timeout(timeout)
     try:
-        async with asyncio.timeout(timeout):
+        async with deadline:
             return await _wait_loop(config, poe_id, target, state)
     except TimeoutError as err:
+        if not deadline.expired():
+            raise
         raise PoeWaitTimeoutError(state.last_snapshot) from err
 
 
+def _is_passing_refusal(status_code: int) -> bool:
+    """An HTTP status worth coming back for: 429 is the concurrent-stream cap,
+    408 and 5xx say the gateway could not serve the stream right now."""
+    return status_code in (408, 429) or status_code >= 500
+
+
 async def _wait_loop(
-    config: _ResolvedConfig,
+    config: ResolvedConfig,
     poe_id: str,
     target: PoeWaitTarget,
     state: _WaitState,
 ) -> PoeStatusSnapshot:
-    url = f"{config.base_url}/poe/events/{urllib.parse.quote(poe_id, safe='')}"
+    path = f"/poe/events/{urllib.parse.quote(poe_id, safe='')}"
+    loop = asyncio.get_running_loop()
     last_event_id: str | None = None
     ladder_idx = 0
     while True:
         headers = {"accept": "text/event-stream"}
-        if config.api_key is not None:
-            headers["authorization"] = f"Bearer {config.api_key}"
         if last_event_id is not None:
             headers["last-event-id"] = last_event_id
-        retry_after: float | None = None
+        retry_after: int | None = None
         delivered = False
+        # One watchdog per connection, pushed back by every byte that arrives:
+        # it also covers the wait for the response headers, so a gateway that
+        # accepts the connection and then says nothing is not waited on
+        # forever.
+        silence = asyncio.timeout(_SILENCE_SECONDS)
         try:
-            async with config.http_client.stream(
-                "GET", url, headers=headers, timeout=_STREAM_TIMEOUT
-            ) as response:
-                if response.status_code == 429:
-                    # Concurrent-stream cap: back off (honouring retry-after)
-                    # and try again rather than failing the wait.
-                    retry_after = _retry_after_seconds(response)
-                elif response.status_code >= 500:
-                    pass  # transient server-side failure: backoff retry below
+            async with silence, open_stream(config, path, headers) as response:
+                if _is_passing_refusal(response.status_code):
+                    retry_after = parse_retry_after(response.headers.get("retry-after"))
                 elif not response.is_success:
                     await response.aread()
-                    _raise_typed(response)
+                    raise http_error_from(response)
                 else:
                     parser = _SseParser()
                     async for chunk in response.aiter_bytes():
+                        silence.reschedule(loop.time() + _SILENCE_SECONDS)
                         for event in parser.feed(chunk):
                             delivered = True
                             if event.id is not None:
@@ -311,8 +290,14 @@ async def _wait_loop(
                             snapshot = _parse_snapshot(event.data)
                             if snapshot is None:
                                 continue
+                            # A stream that reports on another record is not an
+                            # answer to this wait, however healthy it looks.
+                            if snapshot["id"] != poe_id:
+                                raise MalformedResponseError(
+                                    http_status=response.status_code, endpoint=path
+                                )
                             state.last_snapshot = snapshot
-                            if snapshot["status"] == "failed":
+                            if snapshot["status"] == STATUS_FAILED:
                                 raise PoeFailedError(snapshot)
                             if _target_reached(snapshot["status"], target):
                                 return snapshot
@@ -320,8 +305,17 @@ async def _wait_loop(
                     # resuming from the last seen frame id.
         except _SseProtocolError:
             pass  # framing violation: drop the connection and resume by id
-        except httpx.HTTPError:
-            pass  # network failure: reconnect with backoff
+        except TimeoutError:
+            # Only this connection's silence ends up here (the deadline of the
+            # whole wait arrives as a cancellation): reconnect and resume by id.
+            if not silence.expired():
+                raise
+        except httpx.HTTPError as error:
+            # A request that can never succeed as configured (a rejected
+            # certificate, an unusable URL) is reported now; waiting out the
+            # deadline would only hide it. Any other failure is a passing one.
+            if is_unrecoverable_exchange_failure(error):
+                raise
 
         if delivered:
             ladder_idx = 0
@@ -330,8 +324,8 @@ async def _wait_loop(
         # Jitter is de-synchronisation, not security material.
         delay *= 1.0 + random.uniform(-_JITTER_FRACTION, _JITTER_FRACTION)  # noqa: S311
         if retry_after is not None:
-            delay = max(delay, retry_after)
+            delay = max(delay, float(retry_after))
         await _sleep(delay)
 
 
-__all__ = ["PoeWaitTarget", "wait_for_poe"]
+__all__ = ["DEFAULT_WAIT_TIMEOUT_SECONDS", "PoeWaitTarget", "wait_for_poe"]

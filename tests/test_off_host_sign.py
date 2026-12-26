@@ -35,8 +35,12 @@ from cardanowall.client import (
     prepare_sig_structure,
     prepare_sig_structure_hashed,
 )
-from cardanowall.poe_standard import PoeRecord, encode_record_body_for_signing
-from cardanowall.verifier import verify_record_signatures
+from cardanowall.poe_standard import (
+    InvalidRecordError,
+    PoeRecord,
+    encode_record_body_for_signing,
+)
+from cardanowall.verifier import IssueSink, verify_record_signatures
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "cose" / "sign1-build.json"
 CORPUS: dict[str, Any] = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
@@ -117,7 +121,9 @@ def test_verifier_round_trip(vector: dict[str, Any]) -> None:
     sig = sign_ed25519(seed, sig_structure_bytes)
     _, sig_entry = assemble_cose_sign1(record=record, signer_pubkey=signer_pubkey, signature=sig)
     completed_record = cast(PoeRecord, {**record, "sigs": [sig_entry]})
-    out = verify_record_signatures(completed_record)
+    out = verify_record_signatures(
+        record=completed_record, cardano_network="mainnet", issues=IssueSink()
+    )
     assert len(out) == 1
     assert out[0].verdict == "valid"
     assert out[0].signer_type == "in-signature-kid"
@@ -200,7 +206,7 @@ def test_hashed_mode_byte_pin(vector: dict[str, Any]) -> None:
 
     # Round-trip through the SDK verifier.
     completed = cast(PoeRecord, {**record, "sigs": [sig_entry]})
-    out = verify_record_signatures(completed)
+    out = verify_record_signatures(record=completed, cardano_network="mainnet", issues=IssueSink())
     assert out[0].verdict == "valid"
     assert out[0].signer_type == "in-signature-kid"
     assert out[0].signer_pub == vector["signer_public_key_hex"]
@@ -259,8 +265,118 @@ def test_invalid_inputs_on_hashed_helpers() -> None:
     assert exc_sig.value.code == OffHostSignError.INVALID_SIGNATURE_LENGTH
 
 
+# ---------------------------------------------------------------------------
+# A signature that does not verify never becomes part of a record
+# ---------------------------------------------------------------------------
+
+_OTHER_SEED = bytes(range(32))
+
+
+def _wrong_signatures(vector: dict[str, Any], *, hashed: bool) -> dict[str, tuple[bytes, bytes]]:
+    """``(signer_pubkey, signature)`` pairs a faulty device or a mixed-up key
+    would hand back, for the mode under test."""
+    record = _record_from_vector(vector)
+    signer_pubkey = bytes.fromhex(vector["signer_public_key_hex"])
+    seed = bytes.fromhex(vector["signer_secret_key_hex"])
+    plain, _ = prepare_sig_structure(record=record, signer_pubkey=signer_pubkey)
+    digest_form, _, _ = prepare_sig_structure_hashed(record=record, signer_pubkey=signer_pubkey)
+    mine, other_mode = (digest_form, plain) if hashed else (plain, digest_form)
+    good = sign_ed25519(seed, mine)
+    return {
+        "signed by another key": (signer_pubkey, sign_ed25519(_OTHER_SEED, mine)),
+        "claimed for another key": (get_public_key_ed25519(_OTHER_SEED), good),
+        "signed over the other mode's bytes": (signer_pubkey, sign_ed25519(seed, other_mode)),
+        "signed over the record body itself": (
+            signer_pubkey,
+            sign_ed25519(seed, build_to_sign(record)),
+        ),
+        "one bit flipped": (signer_pubkey, bytes([good[0] ^ 1]) + good[1:]),
+        "all zeroes": (signer_pubkey, bytes(64)),
+    }
+
+
+@pytest.mark.parametrize("hashed", [False, True], ids=["full", "hashed"])
+@pytest.mark.parametrize("vector", CARDANO_POE_VECTORS, ids=lambda v: cast(str, v["name"]))
+def test_assembly_refuses_a_signature_that_does_not_verify(
+    vector: dict[str, Any], hashed: bool
+) -> None:
+    record = _record_from_vector(vector)
+    assemble = assemble_cose_sign1_hashed if hashed else assemble_cose_sign1
+    for name, (signer_pubkey, signature) in _wrong_signatures(vector, hashed=hashed).items():
+        with pytest.raises(OffHostSignError) as exc:
+            assemble(record=record, signer_pubkey=signer_pubkey, signature=signature)
+        assert exc.value.code == OffHostSignError.SIGNATURE_INVALID, name
+
+
 def test_off_host_sign_error_is_exception() -> None:
     err = OffHostSignError(OffHostSignError.INVALID_PUBKEY_LENGTH, "bad")
     assert isinstance(err, Exception)
     assert err.code == OffHostSignError.INVALID_PUBKEY_LENGTH
     assert str(err) == "INVALID_PUBKEY_LENGTH: bad"
+
+
+# ---------------------------------------------------------------------------
+# A record with a critical extension
+# ---------------------------------------------------------------------------
+
+_CRIT_SEED = b"\x61" * 32
+_CRIT_PUBKEY = get_public_key_ed25519(_CRIT_SEED)
+_CRIT_RECORD = cast(
+    PoeRecord,
+    {
+        "v": 1,
+        "items": [{"hashes": {"sha2-256": b"\x11" * 32}}],
+        "crit": ["x-note"],
+        "x-note": "read me first",
+    },
+)
+
+
+def _refused_codes(call: Any, **kwargs: Any) -> list[str]:
+    with pytest.raises(InvalidRecordError) as refusal:
+        call(record=_CRIT_RECORD, signer_pubkey=_CRIT_PUBKEY, **kwargs)
+    return [issue.code for issue in refusal.value.issues]
+
+
+def test_a_signer_that_does_not_name_the_extension_signs_nothing_in_either_mode() -> None:
+    unsupported = ["EXTENSION_UNSUPPORTED_CRITICAL"]
+    signature = bytes(64)
+    assert _refused_codes(prepare_sig_structure) == unsupported
+    assert _refused_codes(prepare_sig_structure_hashed) == unsupported
+    assert _refused_codes(assemble_cose_sign1, signature=signature) == unsupported
+    assert _refused_codes(assemble_cose_sign1_hashed, signature=signature) == unsupported
+    assert (
+        _refused_codes(prepare_sig_structure, supported_critical_extensions={"x-other"})
+        == unsupported
+    )
+    with pytest.raises(InvalidRecordError):
+        build_to_sign(_CRIT_RECORD)
+
+
+@pytest.mark.parametrize(
+    ("prepare", "assemble"),
+    [
+        (prepare_sig_structure, assemble_cose_sign1),
+        (prepare_sig_structure_hashed, assemble_cose_sign1_hashed),
+    ],
+    ids=["plain", "hashed"],
+)
+def test_a_signer_that_names_the_extension_signs_and_the_signature_verifies(
+    prepare: Any, assemble: Any
+) -> None:
+    named = {"x-note"}
+    structure = prepare(
+        record=_CRIT_RECORD, signer_pubkey=_CRIT_PUBKEY, supported_critical_extensions=named
+    )[0]
+    _, sig_entry = assemble(
+        record=_CRIT_RECORD,
+        signer_pubkey=_CRIT_PUBKEY,
+        signature=sign_ed25519(_CRIT_SEED, structure),
+        supported_critical_extensions=named,
+    )
+    verdicts = verify_record_signatures(
+        record=cast(PoeRecord, {**_CRIT_RECORD, "sigs": [sig_entry]}),
+        cardano_network="mainnet",
+        issues=IssueSink(),
+    )
+    assert [verdict.verdict for verdict in verdicts] == ["valid"]

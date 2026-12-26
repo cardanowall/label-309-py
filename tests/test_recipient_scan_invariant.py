@@ -24,7 +24,6 @@ from cardanowall._crypto.sealed_poe import (
     TRIAL_DECRYPT_KIND_NO_MATCH,
     SealedEnvelope,
     ecies_sealed_poe_trial_decrypt,
-    ecies_sealed_poe_wrap,
 )
 from cardanowall.poe_standard import PoeRecord, encode_poe_record, validate
 from cardanowall.poe_standard.schema import EncryptionEnvelope, Item, Slot
@@ -32,7 +31,8 @@ from cardanowall.seed_derive import (
     derive_mlkem768x25519_keypair_from_seed,
     derive_x25519_keypair_from_seed,
 )
-from cardanowall.verifier.decrypt import _sealed_envelope_from_parsed
+from cardanowall.testing import ecies_sealed_poe_wrap_deterministic
+from cardanowall.verifier.sealed_open import sealed_envelope_from_parsed
 
 RECIPIENT_SEED = bytes(0x42 for _ in range(32))
 OTHER_SEED = bytes(0x43 for _ in range(32))
@@ -94,7 +94,7 @@ def _scan_record_bytes(
     item = items[0]
     enc = item.get("enc")
     assert enc is not None
-    envelope = _sealed_envelope_from_parsed(enc)
+    envelope = sealed_envelope_from_parsed(enc)
     assert envelope is not None, "record does not carry a sealed-recipient envelope"
     item_hashes: dict[str, bytes] = {str(alg): digest for alg, digest in item["hashes"].items()}
     trial = ecies_sealed_poe_trial_decrypt(
@@ -111,14 +111,14 @@ def _x25519_record_bytes() -> bytes:
     # The scanning recipient sits in the SECOND slot so the scan demonstrably
     # walks past a foreign slot; only the envelope survives into the record —
     # the wrap's ciphertext is deliberately discarded.
-    out = ecies_sealed_poe_wrap(
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=PLAINTEXT,
         recipient_public_keys=[other["public_key"], recipient["public_key"]],
         hashes=HASHES,
+        kem="x25519",
         cek=CEK,
         nonce=_pattern(0x10, 24),
         ephemeral_secrets=[_pattern(0x20, 32), _pattern(0x60, 32)],
-        skip_shuffle=True,
     )
     return _encode_sealed_record(out.envelope)
 
@@ -126,15 +126,14 @@ def _x25519_record_bytes() -> bytes:
 def _hybrid_record_bytes() -> bytes:
     recipient = derive_mlkem768x25519_keypair_from_seed(RECIPIENT_SEED)
     other = derive_mlkem768x25519_keypair_from_seed(OTHER_SEED)
-    out = ecies_sealed_poe_wrap(
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=PLAINTEXT,
         recipient_public_keys=[other["public_key"], recipient["public_key"]],
         hashes=HASHES,
         kem="mlkem768x25519",
         cek=CEK,
         nonce=_pattern(0x30, 24),
-        eseeds=[_pattern(0x21, 64), _pattern(0x61, 64)],
-        skip_shuffle=True,
+        ephemeral_secrets=[_pattern(0x21, 64), _pattern(0x61, 64)],
     )
     return _encode_sealed_record(out.envelope)
 

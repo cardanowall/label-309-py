@@ -1,0 +1,190 @@
+{
+  "description": "The path of an ipfs:// URI as it is sent to a gateway. requestPath null: the path is declined, because a server could read it as another resource than the one the CID names.",
+  "vectors": [
+    {
+      "name": "no-path",
+      "path": "",
+      "requestPath": ""
+    },
+    {
+      "name": "root",
+      "path": "/",
+      "requestPath": "/"
+    },
+    {
+      "name": "one-segment",
+      "path": "/file.bin",
+      "requestPath": "/file.bin"
+    },
+    {
+      "name": "two-segments",
+      "path": "/a/b.txt",
+      "requestPath": "/a/b.txt"
+    },
+    {
+      "name": "trailing-slash",
+      "path": "/a/",
+      "requestPath": "/a/"
+    },
+    {
+      "name": "empty-segment",
+      "path": "/a//b",
+      "requestPath": "/a//b"
+    },
+    {
+      "name": "space",
+      "path": "/a b",
+      "requestPath": "/a%20b"
+    },
+    {
+      "name": "non-ascii",
+      "path": "/\u00e9/\ud83d\ude00",
+      "requestPath": "/%C3%A9/%F0%9F%98%80"
+    },
+    {
+      "name": "kept-punctuation",
+      "path": "/a:@!$&'()*+,;=-._~",
+      "requestPath": "/a:@!$&'()*+,;=-._~"
+    },
+    {
+      "name": "encoded-punctuation",
+      "path": "/a\"<>[]^`{|}",
+      "requestPath": "/a%22%3C%3E%5B%5D%5E%60%7B%7C%7D"
+    },
+    {
+      "name": "valid-escape-is-kept",
+      "path": "/a%20b",
+      "requestPath": "/a%20b"
+    },
+    {
+      "name": "lower-case-escape-is-kept",
+      "path": "/%c3%a9",
+      "requestPath": "/%c3%a9"
+    },
+    {
+      "name": "percent-sign-without-hex",
+      "path": "/100%",
+      "requestPath": "/100%25"
+    },
+    {
+      "name": "percent-sign-before-text",
+      "path": "/%zz",
+      "requestPath": "/%25zz"
+    },
+    {
+      "name": "escaped-question-mark",
+      "path": "/a%3Fb",
+      "requestPath": "/a%3Fb"
+    },
+    {
+      "name": "escaped-hash",
+      "path": "/a%23b",
+      "requestPath": "/a%23b"
+    },
+    {
+      "name": "double-escaped-dots",
+      "path": "/%252e%252e/a",
+      "requestPath": "/%252e%252e/a"
+    },
+    {
+      "name": "three-dots",
+      "path": "/.../a",
+      "requestPath": "/.../a"
+    },
+    {
+      "name": "hidden-file",
+      "path": "/.env",
+      "requestPath": "/.env"
+    },
+    {
+      "name": "dots-in-a-name",
+      "path": "/a..b",
+      "requestPath": "/a..b"
+    },
+    {
+      "name": "dot-segment",
+      "path": "/./a",
+      "requestPath": null
+    },
+    {
+      "name": "dot-dot-segment",
+      "path": "/a/../b",
+      "requestPath": null
+    },
+    {
+      "name": "dot-dot-at-the-end",
+      "path": "/a/..",
+      "requestPath": null
+    },
+    {
+      "name": "escaped-dots",
+      "path": "/%2e%2e/a",
+      "requestPath": null
+    },
+    {
+      "name": "half-escaped-dots",
+      "path": "/.%2E/a",
+      "requestPath": null
+    },
+    {
+      "name": "escaped-dot",
+      "path": "/%2e/a",
+      "requestPath": null
+    },
+    {
+      "name": "question-mark",
+      "path": "/a?format=raw",
+      "requestPath": null
+    },
+    {
+      "name": "backslash",
+      "path": "/a\\b",
+      "requestPath": null
+    },
+    {
+      "name": "escaped-backslash",
+      "path": "/a%5Cb",
+      "requestPath": null
+    },
+    {
+      "name": "escaped-slash",
+      "path": "/a%2Fb",
+      "requestPath": null
+    },
+    {
+      "name": "escaped-slash-lower-case",
+      "path": "/a%2f..",
+      "requestPath": null
+    },
+    {
+      "name": "line-break",
+      "path": "/a\nb",
+      "requestPath": null
+    },
+    {
+      "name": "nul",
+      "path": "/a\u0000b",
+      "requestPath": null
+    },
+    {
+      "name": "delete",
+      "path": "/a\u007f",
+      "requestPath": null
+    },
+    {
+      "name": "c1-control",
+      "path": "/a\u0085",
+      "requestPath": null
+    },
+    {
+      "name": "escaped-control",
+      "path": "/a%0Ab",
+      "requestPath": null
+    },
+    {
+      "name": "escaped-nul",
+      "path": "/a%00",
+      "requestPath": null
+    }
+  ]
+}

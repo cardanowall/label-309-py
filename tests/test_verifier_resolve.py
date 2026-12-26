@@ -1,264 +1,119 @@
-"""Explorer-chain resolution tests.
-
-Covers provider ordering, the per-response integrity binding, the three
-terminal negatives and their evidence precedence, and the block-counted
-confirmation-depth computation.
-"""
+"""The resolver on its own: a caller that wants the transaction and its chain
+facts, and no report, asks it directly."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
-from cardanowall.poe_standard import encode_poe_record
+import pytest
+
+from cardanowall._crypto.hash import blake2b_256
 from cardanowall.verifier import (
-    FetchOutbound,
-    FetchOutboundOptions,
-    FetchOutboundResult,
+    ExplorerChainFacts,
+    HttpCallRecord,
     ResolvedTx,
     ResolveFailure,
-    VerifyTxInput,
+    ResolveOutcome,
+    VerifierInputError,
     resolve_cardano_tx,
 )
 
-from ._verify_stubs import KOIOS_URL, koios_routes, make_bound_tx, route_fetch
+from ._records import KOIOS, Route, at, carry, koios, network
 
-BLOCKFROST = "https://cardano-mainnet.blockfrost.io/api/v0"
-
-
-def _record_body() -> bytes:
-    return encode_poe_record({"v": 1, "items": [{"hashes": {"sha2-256": b"\x07" * 32}}]})
+TX = carry({"items": [{"hashes": {"sha2-256": bytes(32)}}]})
+SECOND = "https://second.example"
 
 
-def _resolve(tx_hash: str, fetch_fn: FetchOutbound, **input_kwargs: object) -> object:
-    return asyncio.run(
-        resolve_cardano_tx(
-            input=VerifyTxInput(
-                tx_hash=tx_hash,
-                cardano_gateway_chain=(KOIOS_URL,),
-                fetch_outbound=fetch_fn,
-                **input_kwargs,  # type: ignore[arg-type]
-            ),
-            fetch_fn=fetch_fn,
-        )
-    )
-
-
-def test_koios_happy_path_resolves_with_chain_facts() -> None:
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    outcome = _resolve(tx_hash, route_fetch(koios_routes(tx_hash, tx_cbor)))
-    assert isinstance(outcome, ResolvedTx)
-    assert outcome.tx_cbor == tx_cbor
-    assert outcome.provider == "koios"
-    assert outcome.confirmation_depth == 100
-    assert outcome.block_time == 1_700_000_000
-    assert outcome.block_slot == 12_345
-    assert outcome.components.auxiliary_data is not None
-
-
-def test_depth_computed_from_heights_when_no_native_confirmations() -> None:
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    routes = koios_routes(
-        tx_hash, tx_cbor, num_confirmations=None, block_height=1000, tip_height=1014
-    )
-    outcome = _resolve(tx_hash, route_fetch(routes))
-    assert isinstance(outcome, ResolvedTx)
-    # depth = tip - block + 1.
-    assert outcome.confirmation_depth == 15
-
-
-def test_tip_block_transaction_has_depth_exactly_1() -> None:
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    routes = koios_routes(
-        tx_hash, tx_cbor, num_confirmations=None, block_height=1000, tip_height=1000
-    )
-    outcome = _resolve(tx_hash, route_fetch(routes))
-    assert isinstance(outcome, ResolvedTx)
-    assert outcome.confirmation_depth == 1
-
-
-def test_tip_below_block_discards_the_provider_as_inconsistent() -> None:
-    # The provider's tip height is below the height of the block it itself
-    # reports for the transaction: the snapshot contradicts itself, so the
-    # provider contributes no chain facts, and with no further provider the
-    # run ends in the network-class end state — a depth is never fabricated
-    # by flooring.
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    routes = koios_routes(
-        tx_hash, tx_cbor, num_confirmations=None, block_height=1000, tip_height=999
-    )
-    outcome = _resolve(tx_hash, route_fetch(routes))
-    assert isinstance(outcome, ResolveFailure)
-    assert outcome.code == "PROVIDER_UNAVAILABLE"
-    assert "inconsistent provider snapshot" in outcome.message
-
-
-def test_inconsistent_provider_falls_through_to_the_next_provider() -> None:
-    # Koios contradicts its own snapshot; Blockfrost is consistent →
-    # resolution proceeds per the existing precedence with Blockfrost's
-    # honest facts.
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    routes = koios_routes(
-        tx_hash, tx_cbor, num_confirmations=None, block_height=1000, tip_height=999
-    )
-    routes.update(
-        {
-            f"{BLOCKFROST}/txs/{tx_hash}/cbor": FetchOutboundResult(
-                status=200, bytes=json.dumps({"cbor": tx_cbor.hex()}).encode(), duration_ms=1
-            ),
-            f"{BLOCKFROST}/txs/{tx_hash}": FetchOutboundResult(
-                status=200,
-                bytes=json.dumps(
-                    {"block_time": 1_700_000_777, "slot": 999, "block_height": 1000}
-                ).encode(),
-                duration_ms=1,
-            ),
-            f"{BLOCKFROST}/blocks/latest": FetchOutboundResult(
-                status=200, bytes=json.dumps({"height": 1004}).encode(), duration_ms=1
-            ),
-        }
-    )
-    outcome = _resolve(tx_hash, route_fetch(routes), blockfrost_project_id="proj")
-    assert isinstance(outcome, ResolvedTx)
-    assert outcome.provider == "blockfrost"
-    assert outcome.confirmation_depth == 5
-
-
-def test_blockfrost_tip_below_block_discards_the_provider_as_inconsistent() -> None:
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    routes = {
-        f"{KOIOS_URL}/tx_cbor": FetchOutboundResult(status=503, bytes=b"", duration_ms=1),
-        f"{BLOCKFROST}/txs/{tx_hash}/cbor": FetchOutboundResult(
-            status=200, bytes=json.dumps({"cbor": tx_cbor.hex()}).encode(), duration_ms=1
-        ),
-        f"{BLOCKFROST}/txs/{tx_hash}": FetchOutboundResult(
-            status=200,
-            bytes=json.dumps(
-                {"block_time": 1_700_000_777, "slot": 999, "block_height": 1000}
-            ).encode(),
-            duration_ms=1,
-        ),
-        f"{BLOCKFROST}/blocks/latest": FetchOutboundResult(
-            status=200, bytes=json.dumps({"height": 999}).encode(), duration_ms=1
-        ),
+def resolve(routes: list[Route], **arguments: Any) -> ResolveOutcome:
+    members: dict[str, Any] = {
+        "tx_hash": TX.tx_hash,
+        "cardano_gateway_chain": [KOIOS],
+        "fetch_outbound": network(*routes).transport,
+        **arguments,
     }
-    outcome = _resolve(tx_hash, route_fetch(routes), blockfrost_project_id="proj")
-    assert isinstance(outcome, ResolveFailure)
-    assert outcome.code == "PROVIDER_UNAVAILABLE"
-    assert "inconsistent provider snapshot" in outcome.message
+    return asyncio.run(resolve_cardano_tx(**members))
 
 
-def test_served_num_confirmations_of_0_is_the_same_inconsistency() -> None:
-    # A count of 0 for a transaction the provider itself reports as on-chain
-    # carries depth < 1: unusable, never a report fact.
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    routes = koios_routes(tx_hash, tx_cbor, num_confirmations=0)
-    outcome = _resolve(tx_hash, route_fetch(routes))
-    assert isinstance(outcome, ResolveFailure)
-    assert outcome.code == "PROVIDER_UNAVAILABLE"
-    assert "inconsistent provider snapshot" in outcome.message
+def test_hands_back_the_bytes_bound_to_the_hash_the_chain_facts_and_who_stated_them() -> None:
+    audit: list[HttpCallRecord] = []
+    resolved = resolve([koios(TX)], tx_hash=TX.tx_hash.upper(), audit_trail=audit)
+    assert isinstance(resolved, ResolvedTx)
+    assert resolved.tx_hash == TX.tx_hash
+    assert resolved.network == "mainnet"
+    assert resolved.tx_cbor == TX.tx_cbor
+    assert blake2b_256(resolved.components.tx_body).hex() == TX.tx_hash
+    assert (resolved.confirmation_depth, resolved.block_time, resolved.block_slot) == (
+        50,
+        1700000000,
+        99,
+    )
+    assert resolved.sources == (
+        ExplorerChainFacts(
+            provider="koios",
+            url=KOIOS,
+            confirmation_depth=50,
+            block_time=1700000000,
+            block_slot=99,
+        ),
+    )
+    # Every request of the run stands in the trail the caller handed in.
+    assert [(call.url, call.status, call.purpose) for call in audit] == [
+        (f"{KOIOS}/tx_cbor", 200, "cardano"),
+        (f"{KOIOS}/tx_info", 200, "cardano"),
+        (f"{KOIOS}/tip", 200, "cardano"),
+    ]
 
 
-def test_koios_empty_result_set_is_tx_not_found() -> None:
-    tx_hash, _ = make_bound_tx(_record_body())
-    routes = {f"{KOIOS_URL}/tx_cbor": FetchOutboundResult(status=200, bytes=b"[]", duration_ms=1)}
-    outcome = _resolve(tx_hash, route_fetch(routes))
+def test_states_the_smallest_depth_of_the_explorers_that_agree() -> None:
+    resolved = resolve(
+        [koios(TX, 50), koios(TX, 40, SECOND)],
+        cardano_gateway_chain=[KOIOS, SECOND],
+        min_explorers=2,
+    )
+    assert isinstance(resolved, ResolvedTx)
+    assert resolved.confirmation_depth == 40
+    assert [source.url for source in resolved.sources] == [KOIOS, SECOND]
+
+
+def test_a_transaction_no_explorer_knows_is_not_found() -> None:
+    outcome = resolve([at(f"{KOIOS}/tx_cbor", b"[]")])
     assert isinstance(outcome, ResolveFailure)
     assert outcome.code == "TX_NOT_FOUND"
 
 
-def test_unreachable_chain_is_provider_unavailable() -> None:
-    async def unreachable(url: str, opts: FetchOutboundOptions) -> FetchOutboundResult:
-        raise RuntimeError("connection refused")
-
-    outcome = _resolve("ab" * 32, unreachable)
+def test_explorers_that_do_not_answer_are_unavailable_and_their_calls_are_on_record() -> None:
+    audit: list[HttpCallRecord] = []
+    outcome = resolve([], audit_trail=audit)
     assert isinstance(outcome, ResolveFailure)
     assert outcome.code == "PROVIDER_UNAVAILABLE"
+    assert [(call.url, call.status) for call in audit] == [(f"{KOIOS}/tx_cbor", 500)]
 
 
-def test_binding_failure_is_tx_integrity_mismatch() -> None:
-    # The provider serves a well-formed transaction whose body hashes to a
-    # DIFFERENT id than requested: provably wrong bytes, the strongest
-    # negative signal.
-    _, tx_cbor = make_bound_tx(_record_body())
-    requested = "11" * 32
-    outcome = _resolve(requested, route_fetch(koios_routes(requested, tx_cbor)))
+def test_bytes_that_are_another_transaction_are_an_integrity_mismatch() -> None:
+    other = carry({"items": [{"hashes": {"sha2-256": bytes([1]) * 32}}]})
+    served = json.dumps([{"tx_hash": TX.tx_hash, "cbor": other.tx_cbor.hex()}]).encode("utf-8")
+    outcome = resolve([at(f"{KOIOS}/tx_cbor", served)])
     assert isinstance(outcome, ResolveFailure)
     assert outcome.code == "TX_INTEGRITY_MISMATCH"
 
 
-def test_wrong_bytes_bind_before_any_further_provider_call() -> None:
-    # The provider serves a well-formed transaction that does not hash to the
-    # requested reference, and every later endpoint of it errors. The binding
-    # runs the moment the tx bytes arrive, so the run reports the stronger
-    # TX_INTEGRITY_MISMATCH evidence — never the later provider failure — and
-    # spends no further calls on a provider already proven to serve wrong
-    # bytes.
-    _, tx_cbor = make_bound_tx(_record_body())
-    requested = "22" * 32
-    calls: list[str] = []
-
-    async def fetch(url: str, opts: FetchOutboundOptions) -> FetchOutboundResult:
-        calls.append(url)
-        if url == f"{KOIOS_URL}/tx_cbor":
-            payload = json.dumps([{"cbor": tx_cbor.hex()}]).encode()
-            return FetchOutboundResult(status=200, bytes=payload, duration_ms=1)
-        return FetchOutboundResult(status=500, bytes=b"", duration_ms=1)
-
-    outcome = _resolve(requested, fetch)
-    assert isinstance(outcome, ResolveFailure)
-    assert outcome.code == "TX_INTEGRITY_MISMATCH"
-    assert calls == [f"{KOIOS_URL}/tx_cbor"]
-
-
-def test_koios_5xx_falls_through_to_blockfrost() -> None:
-    tx_hash, tx_cbor = make_bound_tx(_record_body())
-    routes = {
-        f"{KOIOS_URL}/tx_cbor": FetchOutboundResult(status=503, bytes=b"", duration_ms=1),
-        f"{BLOCKFROST}/txs/{tx_hash}/cbor": FetchOutboundResult(
-            status=200, bytes=json.dumps({"cbor": tx_cbor.hex()}).encode(), duration_ms=1
-        ),
-        f"{BLOCKFROST}/txs/{tx_hash}": FetchOutboundResult(
-            status=200,
-            bytes=json.dumps(
-                {"block_time": 1_700_000_777, "slot": 999, "block_height": 5_000}
-            ).encode(),
-            duration_ms=1,
-        ),
-        f"{BLOCKFROST}/blocks/latest": FetchOutboundResult(
-            status=200, bytes=json.dumps({"height": 5_099}).encode(), duration_ms=1
-        ),
-    }
-    outcome = _resolve(tx_hash, route_fetch(routes), blockfrost_project_id="proj")
-    assert isinstance(outcome, ResolvedTx)
-    assert outcome.provider == "blockfrost"
-    assert outcome.confirmation_depth == 100
-    assert outcome.block_time == 1_700_000_777
-    assert outcome.block_slot == 999
-
-
-def test_blockfrost_404_is_definitive_not_found() -> None:
-    tx_hash, _ = make_bound_tx(_record_body())
-    routes = {
-        f"{KOIOS_URL}/tx_cbor": FetchOutboundResult(status=503, bytes=b"", duration_ms=1),
-        f"{BLOCKFROST}/txs/{tx_hash}/cbor": FetchOutboundResult(
-            status=404, bytes=b"", duration_ms=1
-        ),
-    }
-    outcome = _resolve(tx_hash, route_fetch(routes), blockfrost_project_id="proj")
-    assert isinstance(outcome, ResolveFailure)
-    assert outcome.code == "TX_NOT_FOUND"
-
-
-def test_empty_gateway_chain_without_blockfrost_is_provider_unavailable() -> None:
-    async def never_called(url: str, opts: FetchOutboundOptions) -> FetchOutboundResult:
-        raise AssertionError("no provider should be contacted")
-
-    outcome = asyncio.run(
-        resolve_cardano_tx(
-            input=VerifyTxInput(tx_hash="ab" * 32, cardano_gateway_chain=()),
-            fetch_fn=never_called,
-        )
-    )
-    assert isinstance(outcome, ResolveFailure)
-    assert outcome.code == "PROVIDER_UNAVAILABLE"
+@pytest.mark.parametrize(
+    ("arguments", "field"),
+    [
+        ({"tx_hash": "not a hash"}, "tx_hash"),
+        ({"cardano_network": "testnet"}, "cardano_network"),
+        ({"cardano_gateway_chain": ["ftp://explorer.example"]}, "cardano_gateway_chain[0]"),
+        ({"min_explorers": 0}, "min_explorers"),
+        ({"deny_hosts": "localhost"}, "deny_hosts"),
+    ],
+)
+def test_an_argument_it_cannot_work_with_is_refused_before_any_request(
+    arguments: dict[str, Any], field: str
+) -> None:
+    net = network(koios(TX))
+    with pytest.raises(VerifierInputError) as refused:
+        resolve([], fetch_outbound=net.transport, **arguments)
+    assert refused.value.field == field
+    assert net.asked == []

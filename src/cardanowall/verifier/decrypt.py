@@ -1,356 +1,319 @@
-"""Sealed-PoE decryption (recipient verifier).
+"""Decrypting a sealed item (recipient verifier).
 
-For each ``enc``-bearing item — when the run's decryption keyring is
-non-empty — the verifier acquires the ciphertext blob (out-of-band bytes, or
-fetched from ``item.uris[]``), dispatches on the item's on-wire key path, and
-attempts every applicable keyring credential independently:
+The ciphertext is obtained like any other bytes of a claim, and every
+credential of the keyring that fits the item's key path is tried on every
+copy. What a failure means:
 
-  - ``enc.slots``      — the sealed-PoE trial-decrypt loop: per-slot
-                         acceptance folds the KEM validity bit, the
-                         wrap-open, and the slot-set MAC over ``slots_hash``
-                         into one constant-time decision, then the recovered
-                         CEK opens the segmented STREAM chunk by chunk.
-  - ``enc.passphrase`` — Argon2id over the pinned-normalization passphrase,
-                         the leading 32-byte key-commitment header verified
-                         in constant time BEFORE any chunk opens, then the
-                         same STREAM open.
+* no slot accepts the key (WRONG_RECIPIENT_KEY): the caller is not a
+  recipient. The slots are on chain, so no other copy of the ciphertext
+  changes it, and it says nothing against the record;
+* the authenticated header does not hold (TAMPERED_HEADER): also decided by
+  on-chain data, and it does condemn the record;
+* the stream is broken under a key that is proven right
+  (TAMPERED_CIPHERTEXT): the copy is bad. That condemns the record when the
+  copy is attributable, and the gateway otherwise;
+* on the passphrase path, the key does not reproduce the commitment at the
+  head of the blob: a mistyped passphrase and an altered blob look the same.
+  Unless another copy proves the passphrase right, the run cannot tell, and
+  the record is not condemned;
+* it decrypts, and the plaintext does not have the item's digests
+  (URI_INTEGRITY_MISMATCH): the sender sealed something else than the record
+  claims.
 
-Failure attribution:
+The outcome does not depend on the order of the credentials: on each copy
+they are tried until one is proven right, and the strongest finding wins.
 
-  - WRONG_RECIPIENT_KEY / TAMPERED_HEADER bind to ON-CHAIN data (the slot set
-    and its MAC), so they are terminal for the item no matter which blob was
-    tried.
-  - TAMPERED_CIPHERTEXT is blob-dependent: it holds the blob against the
-    record only when the blob is ATTRIBUTABLE (out-of-band, or fetched with a
-    verified content-address binding). The same failure over an
-    unattributable fetched blob is URI_PROVIDER_INTEGRITY_MISMATCH (warning)
-    and the remaining sources are tried; exhaustion without an attributable
-    blob ends as CIPHERTEXT_UNAVAILABLE (verdict ``unverifiable``).
-  - The post-decryption plaintext-hash recheck needs no attribution
-    qualifier: ciphertext that opens under the authenticated envelope is
-    attributed by the AEAD itself, so a recheck mismatch is always
-    URI_INTEGRITY_MISMATCH and the record's verdict is ``failed`` — no
-    "decrypted" surface may outrank it.
-
-Passphrase normalization is owned entirely by the construction layer
-(``passphrase_sealed_poe_open`` applies the pinned profile internally); this
-module never normalizes a passphrase itself.
+A passphrase is turned into a key by Argon2id, which is made to be slow and
+to take memory, and a record decides how many items ask for it. So a key is
+derived only once a ciphertext that could be one is in hand, once per item
+and passphrase, and never after the time of the run is up: the item then
+ends like every claim a limit of the run cuts.
 """
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, cast
+from functools import partial
+from typing import Final as Constant
+from typing import cast
 
-from cardanowall._crypto.sealed_poe import (
-    AEAD_CHACHA20_POLY1305_STREAM64K,
-    Argon2idParams,
-    EciesSealedPoeError,
-    PassphraseEnvelope,
-    SealedEnvelope,
-    SealedSlot,
-    ecies_sealed_poe_unwrap,
-    passphrase_sealed_poe_open,
+from cardanowall.fetch.egress import pass_pending_cancel
+from cardanowall.poe_standard import ErrorCode, Item, error_code_registry_index
+
+from .content import (
+    Accept,
+    Accepted,
+    Claim,
+    ClaimContext,
+    Condemned,
+    Final,
+    Judgement,
+    NotAttempted,
+    Reject,
+    Undecided,
+    walk_claim,
 )
-from cardanowall.poe_standard import EncryptionEnvelope, Item
+from .digests import in_memory
+from .issues import IssuePath
+from .off_loop import off_loop
+from .sealed_open import (
+    InputFailure,
+    Opened,
+    OpenOutcome,
+    Unopened,
+    derive_key,
+    is_shorter_than_any_blob,
+    is_slots_path,
+    open_with_key,
+    open_with_recipient_keys,
+    passphrase_refusal,
+)
+from .types import ContentCheck, DecryptionOutcome, OnPlaintext
 
-from .fetch import BlobIterationFlags, ContentFetchContext, iterate_blob_sources
-from .items import recompute_item_hashes
-from .types import ContentCheck, Decryption, DecryptionOutcome, DecryptionRecipient
 
-
-@dataclass(frozen=True, kw_only=True)
+@dataclass(frozen=True)
 class ItemDecryptionResult:
     content_check: ContentCheck
     decryption: DecryptionOutcome
 
 
-@dataclass(frozen=True, kw_only=True)
-class _AttemptOutcome:
-    # "opened"        — plaintext recovered.
-    # "header_failure" — bound to on-chain data (WRONG_RECIPIENT_KEY /
-    #                    TAMPERED_HEADER); retrying with a different blob
-    #                    cannot change it.
-    # "blob_failure"   — TAMPERED_CIPHERTEXT; subject to the attribution split.
-    # "input_failure"  — a caller-input / KDF problem independent of the blob;
-    #                    terminal.
-    kind: Literal["opened", "header_failure", "blob_failure", "input_failure"]
-    plaintext: bytes | None = None
-    code: str = ""
-    message: str = ""
+#: A finding that settles the item, whoever served the copy. Three of them are
+#: about the envelope and the credential, which no other copy changes. The
+#: fourth, another plaintext, is about a copy that opened under the
+#: authenticated envelope: that attributes it to the record by itself.
+_Finding = Unopened | InputFailure
+
+_STREAM_BROKEN: Constant = (
+    "the bytes are not an intact ciphertext of this item: they do not decrypt"
+)
+_TYPO_OR_TAMPERING: Constant = (
+    "no passphrase of the keyring opens the ciphertext: either the passphrase is wrong, "
+    "or the ciphertext was altered. The bytes cannot tell the two apart"
+)
 
 
-# Map a construction-API rejection to the wire error-code vocabulary. Codes
-# that exist in the wire registry pass through verbatim; every
-# construction-local rejection (recipient-key shape, pre-KDF input bound,
-# envelope-field mismatch on an unvalidated record) maps to
-# KDF_DERIVATION_FAILED — the credential/derivation input was rejected before
-# any blob-dependent work ran.
-def _input_failure_from(e: EciesSealedPoeError) -> _AttemptOutcome:
-    code = (
-        e.code
-        if e.code
-        in ("ENC_PASSPHRASE_UNNORMALIZABLE", "ENC_PASSPHRASE_EMPTY", "KDF_DERIVATION_FAILED")
-        else "KDF_DERIVATION_FAILED"
-    )
-    return _AttemptOutcome(kind="input_failure", code=code, message=str(e))
+# Every credential on one copy; the strongest finding wins.
+def _judge_copy(outcomes: Sequence[OpenOutcome]) -> Judgement[bytes, _Finding]:
+    for outcome in outcomes:
+        if isinstance(outcome, Opened):
+            return Accept(outcome.plaintext)
+    for kind in ("other_plaintext", "header_altered", "not_a_recipient"):
+        for outcome in outcomes:
+            if isinstance(outcome, Unopened) and outcome.kind == kind:
+                return Final(outcome)
+    for outcome in outcomes:
+        if isinstance(outcome, InputFailure):
+            return Final(outcome)
+    if any(
+        isinstance(outcome, Unopened) and outcome.kind == "stream_broken" for outcome in outcomes
+    ):
+        return Reject("TAMPERED_CIPHERTEXT", _STREAM_BROKEN)
+    return Reject("TAMPERED_CIPHERTEXT", _TYPO_OR_TAMPERING, unsure=True)
 
 
-def _sealed_envelope_from_parsed(enc: EncryptionEnvelope) -> SealedEnvelope | None:
-    """Project the parsed-but-permissive on-wire ``enc`` block into the
-    discriminated ``SealedEnvelope`` the unwrap path consumes, or ``None``
-    when the block is not a sealed-recipient envelope we can trial-decrypt.
-    Unreachable on a structurally validated record (the recipient-role
-    validator hard-rejects every envelope it cannot fully validate)."""
-    if enc.get("scheme") != 1 or enc.get("aead") != AEAD_CHACHA20_POLY1305_STREAM64K:
-        return None
-    nonce = enc.get("nonce")
-    slots_mac = enc.get("slots_mac")
-    raw_slots = enc.get("slots")
-    kem = enc.get("kem")
-    if nonce is None or slots_mac is None or not raw_slots:
-        return None
-    slots: list[SealedSlot] = []
-    if kem == "x25519":
-        for s in raw_slots:
-            epk = s.get("epk")
-            wrap = s.get("wrap")
-            if epk is None or wrap is None:
-                return None
-            slots.append(SealedSlot(wrap=wrap, epk=epk))
-    elif kem == "mlkem768x25519":
-        for s in raw_slots:
-            kem_ct = s.get("kem_ct")
-            wrap = s.get("wrap")
-            if kem_ct is None or wrap is None:
-                return None
-            slots.append(SealedSlot(wrap=wrap, kem_ct=kem_ct))
-    else:
-        return None
-    return SealedEnvelope(
-        scheme=1,
-        aead=AEAD_CHACHA20_POLY1305_STREAM64K,
-        kem=kem,
-        nonce=nonce,
-        slots=tuple(slots),
-        slots_mac=slots_mac,
-    )
-
-
-def _attempt_slots_path(
-    *,
-    enc: EncryptionEnvelope,
-    hashes: Mapping[str, bytes],
-    ciphertext: bytes,
-    secret_keys: Sequence[bytes],
-) -> _AttemptOutcome:
-    envelope = _sealed_envelope_from_parsed(enc)
-    if envelope is None:
-        # Unreachable on a structurally validated record; defensively classed
-        # as a header failure.
-        return _AttemptOutcome(kind="header_failure", code="TAMPERED_HEADER")
-    try:
-        result = ecies_sealed_poe_unwrap(
-            envelope=envelope,
-            ciphertext=ciphertext,
-            hashes=hashes,
-            recipient_secret_keys=list(secret_keys),
-        )
-    except EciesSealedPoeError as e:
-        return _input_failure_from(e)
-    if result.matched and result.plaintext is not None:
-        return _AttemptOutcome(kind="opened", plaintext=result.plaintext)
-    reason = result.reason or "TAMPERED_CIPHERTEXT"
-    if reason == "TAMPERED_CIPHERTEXT":
-        return _AttemptOutcome(kind="blob_failure", code="TAMPERED_CIPHERTEXT")
-    return _AttemptOutcome(kind="header_failure", code=reason)
-
-
-def _attempt_passphrase_path(
-    *,
-    enc: EncryptionEnvelope,
-    hashes: Mapping[str, bytes],
-    blob: bytes,
-    passphrases: Sequence[str],
-) -> _AttemptOutcome:
-    """Attempt every supplied passphrase against one blob: any success wins;
-    otherwise the FIRST failure outcome (in keyring order) is the item's
-    outcome."""
-    passphrase_block = enc.get("passphrase")
-    assert passphrase_block is not None  # noqa: S101 — caller dispatched on key path
-    envelope = PassphraseEnvelope(
-        scheme=enc["scheme"],
-        aead=enc["aead"],
-        nonce=enc["nonce"],
-        alg=passphrase_block["alg"],
-        salt=passphrase_block["salt"],
-        params=Argon2idParams(
-            m=passphrase_block["params"]["m"],
-            t=passphrase_block["params"]["t"],
-            p=passphrase_block["params"]["p"],
-        ),
-    )
-    first_failure: _AttemptOutcome | None = None
-    for passphrase in passphrases:
-        try:
-            result = passphrase_sealed_poe_open(
-                envelope=envelope, ciphertext=blob, passphrase=passphrase, hashes=hashes
-            )
-        except EciesSealedPoeError as e:
-            outcome = _input_failure_from(e)
-        else:
-            if result.matched and result.plaintext is not None:
-                return _AttemptOutcome(kind="opened", plaintext=result.plaintext)
-            # Wrong passphrase, tampered salt/params/header fields, a spliced
-            # envelope, or a tampered stream — indistinguishable by design.
-            outcome = _AttemptOutcome(kind="blob_failure", code="TAMPERED_CIPHERTEXT")
-        if first_failure is None:
-            first_failure = outcome
-    # The keyring is non-empty by construction (the caller filtered applicable
-    # credentials before dispatching here).
-    assert first_failure is not None  # noqa: S101
-    return first_failure
+def _unopened(code: ErrorCode | None) -> ItemDecryptionResult:
+    return ItemDecryptionResult("not_checked", DecryptionOutcome(decrypted=False, code=code))
 
 
 async def decrypt_item(
     *,
     item: Item,
     item_index: int,
-    credentials: Sequence[Decryption],
-    ctx: ContentFetchContext,
-    fetch_content: bool,
-    out_of_band_ciphertext: bytes | None = None,
+    recipient_secret_keys: Sequence[bytes],
+    passphrases: Sequence[str],
+    supplied: bytes | None,
+    on_plaintext: OnPlaintext | None,
+    ctx: ClaimContext,
 ) -> ItemDecryptionResult:
-    enc = item.get("enc")
-    assert enc is not None  # noqa: S101 — caller dispatches on presence
-    # The wire type keys the map by the registry's Literal algorithm ids; the
-    # construction layer and digest helpers take the string-keyed reading.
+    """``supplied`` is ciphertext the caller supplied for this item."""
+    item_path: IssuePath = ("items", item_index)
+    enc_path: IssuePath = (*item_path, "enc")
+    enc = item["enc"]
     hashes = cast("Mapping[str, bytes]", item["hashes"])
-    base_path: tuple[str | int, ...] = ("items", item_index, "enc")
-    is_slots_path = enc.get("slots") is not None
+    slots = is_slots_path(enc)
 
-    # Applicable credentials for the item's on-wire key path. The two paths
-    # are mutually exclusive on a validated record.
-    secret_keys: list[bytes] = []
-    passphrases: list[str] = []
-    for credential in credentials:
-        if isinstance(credential, DecryptionRecipient):
-            secret_keys.append(credential.recipient_secret_key)
-        else:
-            passphrases.append(credential.passphrase)
-    applicable = len(secret_keys) if is_slots_path else len(passphrases)
-    if applicable == 0:
+    # The two key paths exclude each other on a valid record, and each takes
+    # one shape of credential.
+    if len(recipient_secret_keys if slots else passphrases) == 0:
         ctx.issues.add(
             "WRONG_DECRYPTION_INPUT_SHAPE",
-            base_path,
-            "the keyring holds no recipient secret key for this slots-path item"
-            if is_slots_path
-            else "the keyring holds no passphrase for this passphrase-path item",
+            enc_path,
+            "the item is sealed to recipient keys and the keyring holds none"
+            if slots
+            else "the item is sealed to a passphrase and the keyring holds none",
         )
-        return ItemDecryptionResult(
-            content_check="not_checked",
-            decryption=DecryptionOutcome(decrypted=False, code="WRONG_DECRYPTION_INPUT_SHAPE"),
-        )
+        return _unopened("WRONG_DECRYPTION_INPUT_SHAPE")
+    if supplied is None and not ctx.fetch_content:
+        return _unopened(None)
 
-    flags = BlobIterationFlags()
-    async for blob in iterate_blob_sources(
-        out_of_band=out_of_band_ciphertext,
-        uris=item.get("uris") or [],
-        allow_fetch=fetch_content,
-        base_path=("items", item_index),
-        ctx=ctx,
-        flags=flags,
-    ):
-        if is_slots_path:
-            outcome = _attempt_slots_path(
-                enc=enc, hashes=hashes, ciphertext=blob.bytes, secret_keys=secret_keys
+    # A passphrase that cannot be used at all is known before anything is
+    # fetched.
+    refused: list[InputFailure] = []
+    usable: list[str] = []
+    if not slots:
+        for passphrase in passphrases:
+            failure = passphrase_refusal(passphrase)
+            if failure is None:
+                usable.append(passphrase)
+            else:
+                refused.append(failure)
+
+    # Reported only when nothing opened the item: one credential that works
+    # makes the others' failures irrelevant.
+    def report_refused() -> ErrorCode | None:
+        codes = sorted({failure.code for failure in refused}, key=error_code_registry_index)
+        for code in codes:
+            ctx.issues.add(
+                code, enc_path, next(failure.message for failure in refused if failure.code == code)
             )
+        return codes[0] if codes else None
+
+    if not slots and len(usable) == 0:
+        return _unopened(report_refused())
+
+    # The keys of this item, each derived when a copy first asks for it.
+    keys: dict[str, bytes | None] = {}
+
+    async def key_of(passphrase: str) -> bytes | None:
+        if passphrase in keys:
+            return keys[passphrase]
+        # Raises the limit of the run when its time is up, and ends a run
+        # the caller gave up.
+        await ctx.egress.check_run()
+        derived = await off_loop(partial(derive_key, enc=enc, passphrase=passphrase))
+        if isinstance(derived, InputFailure):
+            refused.append(derived)
+            keys[passphrase] = None
         else:
-            outcome = _attempt_passphrase_path(
-                enc=enc, hashes=hashes, blob=blob.bytes, passphrases=passphrases
-            )
+            keys[passphrase] = derived.cek
+        return keys[passphrase]
 
-        if outcome.kind == "opened":
-            assert outcome.plaintext is not None  # noqa: S101
-            plaintext_hash_ok = recompute_item_hashes(hashes, outcome.plaintext)
-            if not plaintext_hash_ok:
-                ctx.issues.add(
-                    "URI_INTEGRITY_MISMATCH",
-                    ("items", item_index),
-                    "decryption succeeded but the post-decryption plaintext-hash recheck "
-                    "failed; decrypted bytes are attributed by the AEAD itself, so the "
-                    "record is condemned",
-                )
-                return ItemDecryptionResult(
-                    content_check="mismatched",
-                    decryption=DecryptionOutcome(
-                        decrypted=True, plaintext_hash_ok=False, code="URI_INTEGRITY_MISMATCH"
-                    ),
-                )
-            return ItemDecryptionResult(
-                content_check="checked",
-                decryption=DecryptionOutcome(decrypted=True, plaintext_hash_ok=True),
+    async def open_with_passphrases(blob: bytes) -> list[OpenOutcome]:
+        # No key opens bytes that are too short to be a blob: none is derived.
+        if is_shorter_than_any_blob(blob):
+            return [Unopened("stream_broken")]
+        outcomes: list[OpenOutcome] = []
+        for passphrase in usable:
+            cek = await key_of(passphrase)
+            if cek is None:
+                continue
+            outcome = await off_loop(
+                partial(open_with_key, enc=enc, hashes=hashes, blob=blob, cek=cek)
             )
-        if outcome.kind == "header_failure":
-            ctx.issues.add(
-                outcome.code,
-                base_path,
-                "no slot accepted any supplied recipient key — the key is not a "
-                "recipient of this sealed PoE"
-                if outcome.code == "WRONG_RECIPIENT_KEY"
-                else "a slot wrap-opened but no candidate content-encryption key "
-                "reproduces slots_mac — the authenticated envelope header fails its "
-                "integrity check",
-            )
-            return ItemDecryptionResult(
-                content_check="not_checked",
-                decryption=DecryptionOutcome(decrypted=False, code=outcome.code),
-            )
-        if outcome.kind == "blob_failure":
-            if blob.attributable():
-                ctx.issues.add(
-                    "TAMPERED_CIPHERTEXT",
-                    base_path,
-                    "the ciphertext blob failed the decryption layer and is attributable "
-                    "(out-of-band, or content-address-bound to its URI); the record is "
-                    "condemned",
+            outcomes.append(outcome)
+            # A passphrase whose key the blob commits to is the right one: no
+            # other can be, so no other key is worth deriving for this copy.
+            if not (isinstance(outcome, Unopened) and outcome.kind == "key_commitment_mismatch"):
+                break
+        # Every passphrase was refused at derivation: the copy was not judged.
+        return outcomes if outcomes else [refused[0]]
+
+    async def judge(blob: bytes) -> Judgement[bytes, _Finding]:
+        if not slots:
+            return _judge_copy(await open_with_passphrases(blob))
+        return _judge_copy(
+            [
+                await off_loop(
+                    partial(
+                        open_with_recipient_keys,
+                        enc=enc,
+                        hashes=hashes,
+                        ciphertext=blob,
+                        secret_keys=recipient_secret_keys,
+                    )
                 )
-                return ItemDecryptionResult(
-                    content_check="mismatched",
-                    decryption=DecryptionOutcome(decrypted=False, code="TAMPERED_CIPHERTEXT"),
-                )
-            ctx.issues.add(
-                "URI_PROVIDER_INTEGRITY_MISMATCH",
-                ("items", item_index, "uris", blob.uri_index)
-                if blob.uri_index is not None
-                else ("items", item_index),
-                f'ciphertext bytes fetched from "{blob.uri or "unknown source"}" fail the '
-                "decryption layer and could not be attributed to the URI's content "
-                "address; the serving provider is indicted, not the record",
-            )
-            continue
-        # input_failure
-        ctx.issues.add(outcome.code, base_path, outcome.message)
-        return ItemDecryptionResult(
-            content_check="not_checked",
-            decryption=DecryptionOutcome(decrypted=False, code=outcome.code),
+            ]
         )
 
-    end_code = "CONTENT_FETCH_LIMIT_EXCEEDED" if flags.limit_exceeded else "CIPHERTEXT_UNAVAILABLE"
+    outcome = await walk_claim(
+        ctx=ctx,
+        claim=Claim("items", item_index),
+        uris=item.get("uris") or [],
+        supplied=supplied,
+        what="ciphertext",
+        taking=in_memory,
+        judge=judge,
+    )
+
+    if isinstance(outcome, Accepted):
+        # The one moment plaintext leaves the verifier: decrypted, and proven
+        # to be what the record commits to. A caller who gave up while the
+        # key was derived gets none.
+        await pass_pending_cancel()
+        if on_plaintext is not None:
+            handed = on_plaintext(item_index, outcome.value)
+            if inspect.isawaitable(handed):
+                await handed
+        return ItemDecryptionResult(
+            "checked", DecryptionOutcome(decrypted=True, plaintext_hash_ok=True)
+        )
+
+    if isinstance(outcome, Condemned):
+        # Attributable ciphertext that a proven key cannot open.
+        ctx.issues.add(outcome.code, enc_path, outcome.message, issue_class="record")
+        return ItemDecryptionResult(
+            "mismatched", DecryptionOutcome(decrypted=False, code=outcome.code)
+        )
+
+    if isinstance(outcome, Final):
+        finding = outcome.value
+        if isinstance(finding, InputFailure):
+            if not any(known is finding for known in refused):
+                refused.append(finding)
+            return _unopened(report_refused())
+        if finding.kind == "other_plaintext":
+            ctx.issues.add(
+                "URI_INTEGRITY_MISMATCH",
+                item_path,
+                "the ciphertext decrypts, and the plaintext does not have the digests the item "
+                "commits to: what was sealed is not what the record claims",
+            )
+            return ItemDecryptionResult(
+                "mismatched",
+                DecryptionOutcome(
+                    decrypted=True, plaintext_hash_ok=False, code="URI_INTEGRITY_MISMATCH"
+                ),
+            )
+        if finding.kind == "not_a_recipient":
+            ctx.issues.add(
+                "WRONG_RECIPIENT_KEY",
+                enc_path,
+                "no slot of the item accepts a recipient key of the keyring: the key is not a "
+                "recipient of this item",
+            )
+            return _unopened("WRONG_RECIPIENT_KEY")
+        ctx.issues.add(
+            "TAMPERED_HEADER",
+            enc_path,
+            "a slot opened, and the authenticated header of the envelope does not hold",
+        )
+        return _unopened("TAMPERED_HEADER")
+
+    if isinstance(outcome, Undecided):
+        report_refused()
+        ctx.issues.add(outcome.code, enc_path, outcome.message, issue_class="run")
+        return _unopened(outcome.code)
+
+    if isinstance(outcome, NotAttempted):
+        return _unopened(None)
+
+    report_refused()
+    if outcome.limit is not None:
+        ctx.issues.add(
+            "CONTENT_FETCH_LIMIT_EXCEEDED",
+            item_path,
+            f"the ciphertext was not opened: {outcome.limit}",
+        )
+        return _unopened("CONTENT_FETCH_LIMIT_EXCEEDED")
     ctx.issues.add(
-        end_code,
-        ("items", item_index),
-        "a ciphertext fetch for this item was aborted at the maxFetchBytes ceiling; "
-        "decryption could not proceed"
-        if flags.limit_exceeded
-        else "no out-of-band ciphertext was supplied and no URI yielded an attributable "
-        "blob; decryption could not proceed",
+        "CIPHERTEXT_UNAVAILABLE",
+        item_path,
+        "no ciphertext was supplied and no URI of the item yielded one that opens; "
+        "decryption could not proceed",
     )
-    return ItemDecryptionResult(
-        content_check="not_checked",
-        decryption=DecryptionOutcome(decrypted=False, code=end_code),
-    )
+    return _unopened("CIPHERTEXT_UNAVAILABLE")
 
 
 __all__ = ["ItemDecryptionResult", "decrypt_item"]

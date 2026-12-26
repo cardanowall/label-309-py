@@ -19,7 +19,8 @@ Field semantics:
 
 * ``code`` is lowercase-kebab. Consumers dispatch on ``code``; the SDK
   already dispatches on ``code`` to pick the most-specific subclass.
-* ``status`` matches the HTTP status. ``http_status`` is a convenience alias.
+* ``status`` is the HTTP status of the response, also when the body names
+  another one. ``http_status`` is a convenience alias.
 * ``errors`` carries per-field validation errors (Zod-derived on the
   server). ``field`` is the dotted JSON path; empty string denotes a
   body-level issue.

@@ -9,17 +9,34 @@ import pytest
 from cardanowall._crypto.cbor import encode_canonical_cbor
 from cardanowall._crypto.cose_sign1 import (
     CARDANO_POE_SIG_DOMAIN_PREFIX,
+    CoseHeader,
     CoseSign1BuildError,
+    CoseVerifyError,
     build_label309_sig_structure,
     build_sig_structure,
     cose_sign1_build,
     cose_sign1_label309_build,
     cose_sign1_label309_verify,
     cose_sign1_verify,
+    decode_cose_sign1,
+    detach_cose_sign1,
+    encode_cose_sign1,
 )
 from cardanowall._crypto.sig import sign_ed25519
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "cose"
+
+# The vectors pin the code a verifier reports, taken from the error-code
+# registry. This helper sits one layer below the verifier and names the same
+# outcomes with its own codes, so each expectation is compared through this
+# table.
+_REGISTRY_CODE = {
+    "MALFORMED_SIG_COSE": "MALFORMED_SIG_COSE_SIGN1",
+    "MALFORMED_SIG_COSE_SIGN1": "MALFORMED_SIG_COSE_SIGN1",
+    "UNSUPPORTED_SIG_ALG": "SIGNATURE_UNSUPPORTED",
+    "KID_UNRESOLVED": "SIGNER_KEY_UNRESOLVED",
+    "SIGNATURE_INVALID": "SIGNATURE_INVALID",
+}
 
 
 def _load_corpus(name: str) -> list[dict[str, Any]]:
@@ -88,7 +105,7 @@ def test_cose_sign1_verify_corpus() -> None:
                 assert result["alg"] == expected["alg"]
         else:
             assert result["ok"] is False, f"{vector['name']}: expected ok=False"
-            assert result["error"]["code"] == expected["error_code"]
+            assert _REGISTRY_CODE[result["error"]["code"]] == expected["error_code"]
 
 
 def test_cose_sign1_strict_ed25519_low_order() -> None:
@@ -255,3 +272,91 @@ def test_sigs_entry_cbor_matches_kat(vector: dict[str, Any]) -> None:
     cose = bytes.fromhex(vector["expected_cose_sign1_hex"])
     sigs_entry = encode_canonical_cbor(cast(Any, {"cose_sign1": cose}))
     assert sigs_entry.hex() == vector["expected_sigs_entry_cbor_hex"], vector["name"]
+
+
+def _assert_label309_verdict(vector: dict[str, Any]) -> None:
+    result = cose_sign1_label309_verify(
+        message=bytes.fromhex(vector["cose_sign1_hex"]),
+        detached_record_body_cbor=bytes.fromhex(vector["record_body_cbor_hex"]),
+    )
+    expected = vector["expected_result"]
+    if result["ok"]:
+        assert expected == {
+            "ok": True,
+            "signer_key_hex": result["signer_key"].hex(),
+            "alg": result["alg"],
+        }
+    else:
+        assert expected == {"ok": False, "error_code": result["error"]["code"]}
+
+
+_HEADER_FORMS = _load_corpus("header-forms.json")
+_TO_SIGN_VERBATIM = _load_corpus("to-sign-verbatim.json")
+
+
+@pytest.mark.parametrize("vector", _HEADER_FORMS, ids=[v["name"] for v in _HEADER_FORMS])
+def test_which_header_encodings_and_labels_are_read(vector: dict[str, Any]) -> None:
+    _assert_label309_verdict(vector)
+
+
+@pytest.mark.parametrize("vector", _TO_SIGN_VERBATIM, ids=[v["name"] for v in _TO_SIGN_VERBATIM])
+def test_the_published_protected_bytes_are_what_was_signed(vector: dict[str, Any]) -> None:
+    protected = decode_cose_sign1(bytes.fromhex(vector["cose_sign1_hex"]))["protected_bytes"]
+    assert protected.hex() == vector["published_protected_bytes_hex"]
+    sig_structure = build_label309_sig_structure(
+        body_protected_bytes=protected,
+        record_body_cbor=bytes.fromhex(vector["record_body_cbor_hex"]),
+    )
+    assert sig_structure.hex() == vector["expected_sig_structure_hex"]
+    _assert_label309_verdict(vector)
+
+
+def test_detaching_a_wallet_result_gives_a_record_signature() -> None:
+    vector = json.loads((FIXTURES_DIR / "attached-detached-transform.json").read_text())
+    detached = bytes.fromhex(vector["detached_cose_sign1_hex"])
+    assert detach_cose_sign1(bytes.fromhex(vector["attached_cose_sign1_hex"])) == detached
+    assert detach_cose_sign1(detached) == detached
+    assert cose_sign1_label309_verify(
+        message=detached,
+        detached_record_body_cbor=bytes.fromhex(vector["record_body_cbor_hex"]),
+    )["ok"]
+
+
+def test_detaching_keeps_a_protected_header_a_canonical_encoder_would_write_differently() -> None:
+    # {1: -8} with the label in two bytes, which the signature covers as it is.
+    protected = bytes.fromhex("a1180127")
+    attached = b"\x84\x44" + protected + b"\xa0\x41\xff\x58\x40" + bytes(64)
+    detached = decode_cose_sign1(detach_cose_sign1(attached))
+    assert detached["protected_bytes"] == protected
+    assert detached["payload"] is None
+
+
+@pytest.mark.parametrize("which", ["protected_header", "unprotected_header"])
+def test_a_header_label_no_reader_accepts_is_refused_before_the_signer_runs(which: str) -> None:
+    empty: CoseHeader = {}
+    headers: dict[str, CoseHeader] = {
+        "protected_header": empty,
+        "unprotected_header": empty,
+        which: {True: 0},
+    }
+    asked: list[bytes] = []
+
+    def signer(message: bytes) -> bytes:
+        asked.append(message)
+        return bytes(64)
+
+    with pytest.raises(CoseVerifyError):
+        cose_sign1_label309_build(
+            protected_header=headers["protected_header"],
+            unprotected_header=headers["unprotected_header"],
+            record_body_cbor=b"\xa0",
+            signer=signer,
+        )
+    assert asked == []
+    with pytest.raises(CoseVerifyError):
+        encode_cose_sign1(
+            protected_header=headers["protected_header"],
+            unprotected_header=headers["unprotected_header"],
+            payload=None,
+            signature=bytes(64),
+        )

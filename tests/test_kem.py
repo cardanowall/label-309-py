@@ -6,13 +6,22 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import mlkem
 
 from cardanowall._crypto.kem import x25519_ecdh, x25519_public_key
 from cardanowall._crypto.mlkem768x25519 import (
+    MlKemUnavailableError,
     xwing_decapsulate,
     xwing_encapsulate,
     xwing_keygen,
 )
+from cardanowall._crypto.sealed_poe import (
+    ecies_sealed_poe_trial_decrypt,
+    ecies_sealed_poe_unwrap,
+    ecies_sealed_poe_wrap,
+)
+from cardanowall.testing import xwing_encapsulate_deterministic
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "kem"
 
@@ -147,7 +156,7 @@ def test_mlkem768x25519_encapsulate_kat() -> None:
     for vector in _vectors("mlkem768x25519-encaps-kat.json"):
         public_key = bytes.fromhex(vector["pk_hex"])
         eseed = bytes.fromhex(vector["eseed_hex"])
-        enc, shared_secret = xwing_encapsulate(public_key, eseed)
+        enc, shared_secret = xwing_encapsulate_deterministic(public_key, eseed)
         assert enc.hex() == vector["expected_enc_hex"], vector["name"]
         assert shared_secret.hex() == vector["expected_ss_hex"], vector["name"]
 
@@ -191,7 +200,7 @@ def test_mlkem768x25519_deterministic_keygen_encaps_kat() -> None:
         assert public_key.hex() == vector["expected_pk_hex"], vector["name"]
 
         eseed = bytes.fromhex(vector["eseed_hex"])
-        enc, shared_secret = xwing_encapsulate(public_key, eseed)
+        enc, shared_secret = xwing_encapsulate_deterministic(public_key, eseed)
         assert enc.hex() == vector["expected_enc_hex"], vector["name"]
         assert shared_secret.hex() == vector["expected_ss_hex"], vector["name"]
 
@@ -205,3 +214,45 @@ def test_mlkem768x25519_roundtrip_encapsulate_decapsulate() -> None:
     enc, shared_secret = xwing_encapsulate(public_key)
     recovered = xwing_decapsulate(secret_seed, enc)
     assert recovered == shared_secret
+
+
+def test_an_openssl_without_ml_kem_is_named_and_never_read_as_a_wrong_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A record sealed while ML-KEM works, then opened on an installation whose
+    # OpenSSL lacks it: the holder of the right key is told what is missing.
+    # "Not a recipient" would send them looking for another key.
+    seed = bytes(range(32))
+    public_key, secret_seed = xwing_keygen(seed)
+    plaintext = b"sealed while ML-KEM was there"
+    hashes = {"sha2-256": hashlib.sha256(plaintext).digest()}
+    sealed = ecies_sealed_poe_wrap(
+        plaintext=plaintext, recipient_public_keys=[public_key], hashes=hashes, kem="mlkem768x25519"
+    )
+
+    def unsupported(*_args: object, **_kwargs: object) -> None:
+        raise UnsupportedAlgorithm("ML-KEM-768 is not supported by this version of OpenSSL")
+
+    monkeypatch.setattr(mlkem.MLKEM768PrivateKey, "from_seed_bytes", unsupported)
+    monkeypatch.setattr(mlkem.MLKEM768PublicKey, "from_public_bytes", unsupported)
+
+    with pytest.raises(MlKemUnavailableError):
+        xwing_keygen(seed)
+    with pytest.raises(MlKemUnavailableError):
+        ecies_sealed_poe_wrap(
+            plaintext=plaintext,
+            recipient_public_keys=[public_key],
+            hashes=hashes,
+            kem="mlkem768x25519",
+        )
+    with pytest.raises(MlKemUnavailableError):
+        ecies_sealed_poe_unwrap(
+            envelope=sealed.envelope,
+            ciphertext=sealed.ciphertext,
+            hashes=hashes,
+            recipient_secret_key=secret_seed,
+        )
+    with pytest.raises(MlKemUnavailableError):
+        ecies_sealed_poe_trial_decrypt(
+            envelope=sealed.envelope, hashes=hashes, recipient_secret_keys=[secret_seed]
+        )

@@ -8,6 +8,7 @@ configured versioned ``base_url``):
 
 Plus high-level helpers that compose the above into common flows:
 
+- :py:meth:`PoeNamespace.upload_resumable` — one file of any size
 - :py:meth:`PoeNamespace.publish_content` — hash-only
 - :py:meth:`PoeNamespace.publish_prehashed` — caller already holds digest
 - :py:meth:`PoeNamespace.publish_merkle` — internal quote + uploads +
@@ -15,7 +16,19 @@ Plus high-level helpers that compose the above into common flows:
 - the two-phase sealed flow — :func:`cardanowall.client.sealed.seal_prepare`
   (pure, offline) feeding :py:meth:`PoeNamespace.quote_prepared_seal` /
   :py:meth:`PoeNamespace.submit_sealed`, with
-  :py:meth:`PoeNamespace.publish_sealed` as the one-shot wrapper
+  :py:meth:`PoeNamespace.publish_sealed` as the one-shot wrapper, and the same
+  three for a passphrase seal
+
+What is repeated and what is not. The four raw calls above are each sent once:
+a quote, a publish and a raw upload spend or reserve something on the gateway,
+so sending one again is the caller's decision. The helpers repeat the upload
+requests they make themselves (a single-file upload, a chunk, a session status
+read, a completion, an attempt poll) when they fail for a passing reason,
+because the gateway stores the same bytes once however often they arrive.
+
+``Idempotency-Key``. The SDK never invents one. Where a method takes
+``idempotency_key`` it forwards the caller's value on the one request that
+spends; the helpers that quote for themselves take none.
 
 Reads live under :class:`cardanowall.client.records.RecordsNamespace`;
 verification runs locally via :mod:`cardanowall.verifier`.
@@ -25,147 +38,35 @@ All methods are coroutines (async). Use ``asyncio.run(...)`` for sync use.
 
 from __future__ import annotations
 
-import json
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
 
-import httpx
-
-from .parse_http_error import parse_http_error
-from .partial_upload_error import PartialUploadError
-from .poe_events import (
-    _ResolvedConfig as _PoeEventsResolvedConfig,
-)
-from .poe_events import (
-    wait_for_poe as _wait_for_poe_impl,
-)
-from .publish import (
-    PublishMerkleResponse,
-    Signer,
-    SupportedHashAlg,
-    SupportedKem,
-    _ResolvedPublishConfig,
-)
-from .publish import (
-    publish_content as _publish_content_impl,
-)
-from .publish import (
-    publish_merkle as _publish_merkle_impl,
-)
-from .publish import (
-    publish_prehashed as _publish_prehashed_impl,
-)
+from . import poe_events, poe_wire, resumable_upload, sealed
+from . import publish as publish_helpers
+from .publish import PublishMerkleResponse, Signer, SupportedHashAlg, SupportedKem
 from .resumable_source import ResumableSourceInput
-from .resumable_upload import (
-    Cancel,
-    OnProgress,
-    OnSessionCreated,
-)
-from .resumable_upload import (
-    _ResolvedConfig as _ResumableResolvedConfig,
-)
-from .resumable_upload import (
-    abandon_session as _abandon_session_impl,
-)
-from .resumable_upload import (
-    upload_resumable as _upload_resumable_impl,
-)
+from .resumable_upload import Cancel, OnProgress, OnSessionCreated
 from .sealed import (
+    OnUploaded,
+    OnUploadSession,
     PassphraseKdfParams,
     PreparedPassphraseSeal,
     PreparedSeal,
     SealedSubmission,
+    SealedUploadSession,
+    SubmitSealedError,
     UploadReceipt,
 )
-from .sealed import (
-    publish_passphrase_sealed as _publish_passphrase_sealed_impl,
-)
-from .sealed import (
-    publish_sealed as _publish_sealed_impl,
-)
-from .sealed import (
-    quote_prepared_passphrase_seal as _quote_prepared_passphrase_seal_impl,
-)
-from .sealed import (
-    quote_prepared_seal as _quote_prepared_seal_impl,
-)
-from .sealed import (
-    submit_passphrase_sealed as _submit_passphrase_sealed_impl,
-)
-from .sealed import (
-    submit_sealed as _submit_sealed_impl,
-)
+from .transport import ResolvedConfig
 from .types import (
     PoeStatusSnapshot,
     PublishBatchResponse,
     PublishResponse,
     QuoteResponse,
-    RecordSignature,
     StorageTarget,
     UploadResumableResult,
     UploadsResponse,
 )
-
-
-@dataclass(frozen=True)
-class _ResolvedConfig:
-    api_key: str | None
-    base_url: str
-    http_client: httpx.AsyncClient
-
-
-def _build_json_headers(api_key: str | None, idempotency_key: str | None = None) -> dict[str, str]:
-    headers = {"content-type": "application/json", "accept": "application/json"}
-    if api_key is not None:
-        headers["authorization"] = f"Bearer {api_key}"
-    if idempotency_key is not None:
-        headers["idempotency-key"] = idempotency_key
-    return headers
-
-
-def _build_multipart_headers(
-    api_key: str | None, idempotency_key: str | None = None
-) -> dict[str, str]:
-    headers = {"accept": "application/json"}
-    if api_key is not None:
-        headers["authorization"] = f"Bearer {api_key}"
-    if idempotency_key is not None:
-        headers["idempotency-key"] = idempotency_key
-    return headers
-
-
-def _parse_retry_after(header: str | None) -> int | None:
-    if header is None:
-        return None
-    try:
-        parsed = int(header)
-    except ValueError:
-        return None
-    return parsed
-
-
-def _raise_for_status(response: httpx.Response) -> None:
-    if response.is_success:
-        return
-    try:
-        body = response.json()
-    except (json.JSONDecodeError, ValueError):
-        body = None
-    request_id = response.headers.get("x-request-id")
-    retry_after_seconds = _parse_retry_after(response.headers.get("retry-after"))
-    raise parse_http_error(
-        http_status=response.status_code,
-        body=body,
-        request_id=request_id,
-        retry_after_seconds=retry_after_seconds,
-    )
-
-
-def _to_hex(record: bytes | str) -> str:
-    if isinstance(record, str):
-        return record
-    return bytes(record).hex()
 
 
 class PoeNamespace:
@@ -175,7 +76,7 @@ class PoeNamespace:
     for synchronous use.
     """
 
-    def __init__(self, config: _ResolvedConfig) -> None:
+    def __init__(self, config: ResolvedConfig) -> None:
         self._config = config
 
     async def quote(
@@ -183,13 +84,18 @@ class PoeNamespace:
         *,
         record_bytes: int,
         recipient_count: int,
-        file_bytes_total: int,
+        file_sizes: Sequence[int],
     ) -> QuoteResponse:
         """Request an opaque price lock for an upcoming /publish call. The
         gateway prices the described publish from the supplied byte counts,
         records the lock, and returns a sealed price token: ``quote_id``, the
         total ``amount`` in ``currency``, and an ``expires_at``. The gateway's
         pricing internals are deliberately NOT part of the response.
+
+        ``file_sizes`` holds the size in bytes of each file the publish stores
+        (empty for a hash-only record). Storage is charged per file, and a
+        gateway can store small files free of charge, so several files need
+        their own sizes for an exact price.
 
         ``amount`` is a decimal string; promote it to ``int`` at the
         application boundary if you need exact arithmetic.
@@ -200,18 +106,14 @@ class PoeNamespace:
         ``publish_sealed``) take no quote id — they price their exact shape
         themselves.
         """
-        body = {
-            "record_bytes": record_bytes,
-            "recipient_count": recipient_count,
-            "file_bytes_total": file_bytes_total,
-        }
-        response = await self._config.http_client.post(
-            f"{self._config.base_url}/poe/quote",
-            content=json.dumps(body, separators=(",", ":")),
-            headers=_build_json_headers(self._config.api_key),
+        return await poe_wire.request_quote(
+            self._config,
+            poe_wire.QuoteInput(
+                record_bytes=record_bytes,
+                recipient_count=recipient_count,
+                file_sizes=file_sizes,
+            ),
         )
-        _raise_for_status(response)
-        return cast(QuoteResponse, response.json())
 
     async def uploads(
         self,
@@ -220,38 +122,33 @@ class PoeNamespace:
         data: Sequence[bytes],
         idempotency_key: str | None = None,
     ) -> UploadsResponse:
-        """Upload 1..32 binary files to a storage backend. Returns one entry
-        per file — successful entries carry the ``ar://`` URI + content
-        hash, failed entries carry an error code / detail so the caller can
-        retry just the failed indices.
+        """Upload 1..32 binary files to a storage backend in one request.
+        Returns one entry per file, of three kinds:
 
-        Billing: free. The storage cost is part of the publish quote (POST
-        /poe/quote → POST /poe/publish) and is debited once at publish time
-        against the locked price snapshot.
+        - stored (``ok: true``) — carries the ``ar://`` URI and content hash;
+        - refused (``ok: false``) — carries an error code and detail, so the
+          caller can send just those files again;
+        - accepted (``accepted: true``) — the same bytes are already being
+          stored; ``GET /poe/uploads/attempts/{attempt_id}`` tells how it
+          ended.
+
+        The entries are returned exactly as the gateway gave them, and the
+        request is sent once. To upload one file and get its URI whatever the
+        gateway answers first, use :py:meth:`upload_resumable`, which follows
+        an accepted upload to its end, repeats a passing failure and raises a
+        refused file as :class:`PartialUploadError`.
+
+        Billing: an upload is not free. Storage is charged when the bytes are
+        stored; the publish that references them charges the rest. The same
+        bytes are stored and charged once per account.
 
         On HTTP-level failure (auth, rate limit, malformed request) this
-        raises a typed :class:`Label309HttpError` subclass. Per-file
-        failures inside a 200 response are NOT raised by ``uploads()``
-        itself — the response body is returned verbatim. The higher-level
-        helpers (``publish_sealed``, ``publish_merkle``) treat any failed
-        file as a :class:`PartialUploadError`.
+        raises a typed :class:`Label309HttpError` subclass; an answer that is
+        not a list of such entries raises :class:`MalformedResponseError`.
         """
-        files: list[tuple[str, tuple[str, bytes, str]]] = []
-        for idx, payload in enumerate(data):
-            files.append(
-                (
-                    f"file_{idx}",
-                    (f"file_{idx}.bin", payload, "application/octet-stream"),
-                )
-            )
-        response = await self._config.http_client.post(
-            f"{self._config.base_url}/poe/uploads",
-            data={"target": target},
-            files=files,
-            headers=_build_multipart_headers(self._config.api_key, idempotency_key),
+        return await poe_wire.post_uploads(
+            self._config, target=target, data=data, idempotency_key=idempotency_key
         )
-        _raise_for_status(response)
-        return cast(UploadsResponse, response.json())
 
     async def upload_resumable(
         self,
@@ -261,82 +158,97 @@ class PoeNamespace:
         threshold: int | None = None,
         chunk_bytes: int | None = None,
         parallelism: int | None = None,
-        max_chunk_retries: int | None = None,
+        max_retries: int | None = None,
         idempotency_key: str | None = None,
         content_type: str | None = None,
         session_id: str | None = None,
+        expected_sha256: str | None = None,
         cancel: Cancel | None = None,
         on_progress: OnProgress | None = None,
         on_session_created: OnSessionCreated | None = None,
     ) -> UploadResumableResult:
-        """Upload one file, choosing the single-shot or chunked-session path by size.
+        """Upload one file, in one request or as a chunked session depending on
+        its size.
 
-        A file at or below ``threshold`` (~48 MiB by default) is sent with the
-        single-shot ``uploads()`` path; a larger one is uploaded as a
-        content-addressed resumable session (create → PUT chunks in parallel →
-        complete), converging on one ``ar://`` URI. ``source`` may be ``bytes``,
-        a filesystem path, an open binary file, or a ``ResumableSource``.
+        A file at or below ``threshold`` (~48 MiB by default) is sent in one
+        multipart request; a larger one is uploaded as a content-addressed
+        resumable session (create → PUT chunks in parallel → complete). Both
+        end in one ``ar://`` URI, and both follow an upload the gateway is
+        still storing to its end. ``source`` may be ``bytes``, a filesystem
+        path, an open binary file, or a ``ResumableSource``.
 
-        Resume an interrupted upload by passing the ``session_id`` from a prior
-        attempt: the helper adopts the server's status and re-sends only the
-        missing chunks, WITHOUT re-hashing the local source.
+        ``max_retries`` (4 by default) is how often a request that failed for a
+        passing reason (a network error, a timeout, HTTP 408/429/5xx, a storage
+        backend that is momentarily unavailable) is sent again. It applies to
+        each chunk PUT, the session status read, the completion, the attempt
+        poll and the single-request upload alike; creating a session is never
+        repeated. The waits are 250 ms, 500 ms, 1 s and 2 s, never shorter than
+        a ``Retry-After`` the gateway sent.
+
+        ``idempotency_key`` is sent as ``Idempotency-Key`` on the request that
+        makes the gateway store the bytes: the single-request upload, or the
+        session completion. The helper never invents one. Like every
+        idempotency key the client takes, it may contain visible ASCII
+        characters only; any other value is a ``ValueError`` before anything
+        is sent.
+
+        Resume an interrupted upload by passing the ``session_id`` an earlier
+        call left behind (:func:`session_left_by`): the helper adopts the
+        server's status and sends only the missing chunks, WITHOUT hashing the
+        local source again. A source of another size than the session was
+        created for is refused before anything is sent.
+
+        A caller that knows the SHA-256 of the source passes it as
+        ``expected_sha256`` (hex). A new upload compares it with the bytes it
+        is about to send, a resume with the digest the session was created
+        for: a source that changed since the caller hashed it, or a session of
+        other content of the same size, is refused before anything is sent
+        (``SOURCE_MISMATCH``) instead of being stored and charged.
+
+        When an upload fails, the session stays on the gateway whenever it can
+        still be finished (retries used up, the source could not be read, a
+        callback raised) and the :class:`ResumableUploadError`, code
+        ``INTERRUPTED``, names it. It is deleted only when it can serve no
+        later call: the caller cancelled, or the gateway said that the session
+        itself is over (it expired, it is unknown, or its bytes did not match
+        the digest it was created for), in which case the typed
+        :class:`Label309HttpError` is raised as it is.
+
+        A request the gateway refuses for another reason (the key, its scope,
+        the balance, a reused idempotency key) is no verdict on the session. It
+        is raised at once as the typed error and the session stays:
+        :func:`session_left_by` names it for either kind of error. Put the
+        request right, then call again with that session id and nothing is
+        uploaded twice, or hand it to :py:meth:`abandon_upload_session` when
+        the upload will not be continued.
 
         Cancellation: a cooperative ``cancel`` callable is checked at every phase,
-        and a cancelled task (``asyncio.CancelledError``) is honoured too; either,
-        once a session exists, abandons it before the error propagates.
+        and a cancelled task (``asyncio.CancelledError``) is honoured too.
         ``on_session_created(session_id)`` fires the instant the session is
         created (before any chunk PUT) so a caller can persist it for crash-resume;
-        ``on_progress(UploadProgress)`` fires after each chunk PUT.
+        an awaitable it returns is awaited first;
+        ``on_progress(UploadProgress)`` fires after each stored chunk. A callback
+        that raises stops the upload and leaves the session in place.
 
-        On a per-file storage failure inside the single-shot path the response is
-        surfaced as a :class:`PartialUploadError` (mirroring the high-level
-        publish helpers); HTTP-level failures raise a typed
-        :class:`Label309HttpError` subclass.
+        A file the gateway refuses on the single-request path raises
+        :class:`PartialUploadError`.
         """
-        resumable_config = _ResumableResolvedConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _upload_resumable_impl(
-            resumable_config,
-            self._single_shot_upload,
+        return await resumable_upload.upload_resumable(
+            self._config,
             source=source,
             target=target,
             threshold=threshold,
             chunk_bytes=chunk_bytes,
             parallelism=parallelism,
-            max_chunk_retries=max_chunk_retries,
+            max_retries=max_retries,
             idempotency_key=idempotency_key,
             content_type=content_type,
             session_id=session_id,
+            expected_sha256=expected_sha256,
             cancel=cancel,
             on_progress=on_progress,
             on_session_created=on_session_created,
         )
-
-    async def _single_shot_upload(
-        self,
-        *,
-        target: StorageTarget,
-        data: bytes,
-        idempotency_key: str | None = None,
-    ) -> dict[str, Any]:
-        """Single-shot ``uploads()`` of one blob, returning ``{uri, sha256, bytes}``.
-
-        Injected into the resumable driver. A per-file failure is raised as a
-        :class:`PartialUploadError` so the small-file path reports a storage
-        failure the same way the high-level publish helpers do.
-        """
-        result = await self.uploads(target=target, data=[data], idempotency_key=idempotency_key)
-        first = result["uploads"][0]
-        if first["ok"] is False:
-            raise PartialUploadError(result)
-        return {
-            "uri": first["uri"],
-            "sha256": first["sha256"],
-            "bytes": first["bytes"],
-        }
 
     async def abandon_upload_session(self, session_id: str) -> None:
         """Discard an in-progress resumable upload session.
@@ -346,19 +258,14 @@ class PoeNamespace:
         caller can safely abandon a session it is unsure still exists (e.g. after
         a crash, before re-trying).
         """
-        resumable_config = _ResumableResolvedConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        await _abandon_session_impl(resumable_config, session_id)
+        await resumable_upload.abandon_session(self._config, session_id)
 
     async def wait(
         self,
         poe_id: str,
         *,
         target: Literal["submitted", "confirmed"] = "confirmed",
-        timeout: float | None = None,
+        timeout: float = poe_events.DEFAULT_WAIT_TIMEOUT_SECONDS,
     ) -> PoeStatusSnapshot:
         """Wait for a published record to reach a lifecycle target by
         streaming ``GET /poe/events/{poe_id}`` (server-sent events).
@@ -370,40 +277,34 @@ class PoeNamespace:
         final normalised :class:`~cardanowall.client.types.PoeStatusSnapshot`
         is returned.
 
-        The stream reconnects transparently on network drops (resuming from
-        the last seen frame id, so no status change is lost) and waits out the
-        gateway's concurrent-stream cap (429). A terminal publish failure
-        raises :class:`~cardanowall.client.poe_failed_error.PoeFailedError`
-        carrying the failure snapshot; a ``timeout`` (seconds) that elapses
-        first raises
+        The stream reconnects transparently on network drops and after 90
+        seconds without a byte from the gateway (resuming from the last seen
+        frame id, so no status change is lost), and waits out the gateway's
+        concurrent-stream cap (429). A failure that reconnecting cannot fix (a
+        configuration or certificate error) is raised at once. A terminal
+        publish failure raises
+        :class:`~cardanowall.client.poe_failed_error.PoeFailedError` carrying
+        the failure snapshot.
+
+        ``timeout`` is the deadline of the whole wait in seconds, 30 minutes
+        when omitted. When it elapses first,
         :class:`~cardanowall.client.poe_wait_timeout_error.PoeWaitTimeoutError`
-        carrying the last snapshot seen. With ``timeout=None`` the wait is
-        unbounded — cancel the task to stop it.
+        is raised carrying the last snapshot seen.
         """
-        events_config = _PoeEventsResolvedConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _wait_for_poe_impl(
-            events_config,
-            poe_id,
-            target=target,
-            timeout=timeout,
-        )
+        return await poe_events.wait_for_poe(self._config, poe_id, target=target, timeout=timeout)
 
     async def publish(
         self,
         *,
         record: bytes | str,
         quote_id: str,
-        signatures: Sequence[RecordSignature] | None = None,
         idempotency_key: str | None = None,
     ) -> PublishResponse:
         """Submit a single finalised canonical-CBOR record to Cardano.
 
         ``record`` is either raw bytes or a lowercase hex string; the SDK
-        hex-encodes ``bytes`` for the wire.
+        hex-encodes ``bytes`` for the wire. A signature travels inside the
+        record (its ``sigs`` member), so there is nothing else to send.
 
         ``quote_id`` is the UUID returned by a prior ``quote()`` call. The
         server consumes it atomically with the poe_record insert; expired or
@@ -412,53 +313,33 @@ class PoeNamespace:
 
         Returns 202 (``dedup_hit=False``) on freshly enqueued records, or
         200 (``dedup_hit=True``) when the same record bytes were previously
-        submitted by this account.
+        submitted by this account. When the gateway reports the record as
+        failed for good, :class:`PoeFailedError` is raised rather than a
+        response that would pass for a publish.
+
+        The request is sent once; the SDK never repeats a publish.
         """
-        body: dict[str, Any] = {"record": _to_hex(record), "quote_id": quote_id}
-        if signatures is not None:
-            body["signatures"] = list(signatures)
-        response = await self._config.http_client.post(
-            f"{self._config.base_url}/poe/publish",
-            content=json.dumps(body, separators=(",", ":")),
-            headers=_build_json_headers(self._config.api_key, idempotency_key),
+        return await poe_wire.submit_record(
+            self._config, record=record, quote_id=quote_id, idempotency_key=idempotency_key
         )
-        _raise_for_status(response)
-        parsed: dict[str, Any] = response.json()
-        parsed["dedup_hit"] = response.status_code == 200
-        return cast(PublishResponse, parsed)
 
     async def publish_batch(
         self,
         *,
-        records: Sequence[dict[str, Any]],
+        records: Sequence[Mapping[str, Any]],
         idempotency_key: str | None = None,
     ) -> PublishBatchResponse:
         """Submit 1..50 finalised records as independent Cardano transactions.
 
-        Each entry of ``records`` is a dict with shape
-        ``{"record": bytes | str, "quote_id": str,
-        "signatures": Optional[Sequence[RecordSignature]]}``.
-        Each entry carries its own ``quote_id`` — call ``quote()`` per
-        record ahead of time. Per-record errors land in ``results[]``
+        Each entry of ``records`` is a mapping with shape
+        ``{"record": bytes | str, "quote_id": str}``. Each entry carries its
+        own ``quote_id`` — call ``quote()`` per record ahead of time.
+        Per-record outcomes, failed ones included, land in ``results[]``
         without rolling back the batch.
         """
-        wire_records: list[dict[str, Any]] = []
-        for r in records:
-            entry: dict[str, Any] = {
-                "record": _to_hex(r["record"]),
-                "quote_id": r["quote_id"],
-            }
-            if r.get("signatures") is not None:
-                entry["signatures"] = list(r["signatures"])
-            wire_records.append(entry)
-        body = {"records": wire_records}
-        response = await self._config.http_client.post(
-            f"{self._config.base_url}/poe/publish-batch",
-            content=json.dumps(body, separators=(",", ":")),
-            headers=_build_json_headers(self._config.api_key, idempotency_key),
+        return await poe_wire.submit_record_batch(
+            self._config, records=records, idempotency_key=idempotency_key
         )
-        _raise_for_status(response)
-        return cast(PublishBatchResponse, response.json())
 
     async def publish_content(
         self,
@@ -481,13 +362,8 @@ class PoeNamespace:
         ``{ar://, ipfs://}`` retrieval pointers; ``supersedes`` links this
         record to the transaction it replaces.
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _publish_content_impl(
-            config,
+        return await publish_helpers.publish_content(
+            self._config,
             content=content,
             quote_id=quote_id,
             signer=signer,
@@ -514,13 +390,8 @@ class PoeNamespace:
         ``{ar://, ipfs://}`` retrieval pointers; ``supersedes`` links this
         record to the transaction it replaces.
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _publish_prehashed_impl(
-            config,
+        return await publish_helpers.publish_prehashed(
+            self._config,
             hashes=hashes,
             quote_id=quote_id,
             signer=signer,
@@ -543,20 +414,13 @@ class PoeNamespace:
         ``signer`` and ``supersedes`` affect the price only through their
         presence (a signed or superseding record is larger); the signer is
         not invoked. The returned quote may later be passed to
-        :py:meth:`submit_sealed` via its ``quote`` argument — a still-fresh
-        preview is consumed as the price lock, a stale one is silently
-        replaced by a fresh internal quote.
+        :py:meth:`submit_sealed` via its ``quote`` argument: a still-fresh
+        preview is consumed as the price lock, a stale one is replaced by a
+        new quote, and the previewed amount is the most that will be spent
+        unless ``max_usd_micros`` says otherwise.
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _quote_prepared_seal_impl(
-            config,
-            prepared=prepared,
-            signer=signer,
-            supersedes=supersedes,
+        return await sealed.quote_prepared_seal(
+            self._config, prepared=prepared, signer=signer, supersedes=supersedes
         )
 
     async def submit_sealed(
@@ -567,39 +431,86 @@ class PoeNamespace:
         max_usd_micros: int | None = None,
         quote: QuoteResponse | None = None,
         supersedes: str | None = None,
-        idempotency_key: str | None = None,
         chunk_bytes: int | None = None,
         uploaded: Sequence[UploadReceipt] = (),
+        upload_session: SealedUploadSession | None = None,
+        record_bytes: bytes | bytearray | memoryview | None = None,
+        on_uploaded: OnUploaded | None = None,
+        on_upload_session: OnUploadSession | None = None,
     ) -> SealedSubmission:
         """Phase 2 of the sealed flow: submit a prepared seal — quote →
         price-cap check → per-item ciphertext upload (skipping items covered
-        by validated ``uploaded`` receipts) → quote refresh if an upload
-        outlived the price lock → encode (optionally sign) → publish.
+        by validated ``uploaded`` receipts, continuing the ``upload_session``
+        an earlier call left unfinished) → quote refresh if an upload outlived
+        the price lock → price-cap check against what was charged → encode
+        (optionally sign), or take the ``record_bytes`` an earlier call had
+        assembled → publish.
 
-        Uploads carry a deterministic per-item idempotency key derived from
-        the prepared artifact, so a crash-and-retry of the same prepared item
-        can never pay for its storage twice.
+        ``max_usd_micros`` caps what the submit spends. It is checked against
+        the quote before anything is stored, and before each further upload and
+        the publish against what storage was charged plus what the publish will
+        charge.
 
-        Raises :class:`cardanowall.client.sealed.SubmitSealedError`; when the
-        failure happened after any upload completed, its ``uploads`` attribute
-        carries the finished receipts — persist them and resume by passing
-        them back via ``uploaded``.
+        ``quote`` is a preview from :py:meth:`quote_prepared_seal`. Unless
+        ``max_usd_micros`` is given, its amount is also the most the submit
+        will spend: when the preview has expired and the new price is higher,
+        :class:`MaxUsdExceededError` is raised and nothing is uploaded or
+        published.
+
+        ``on_uploaded(receipt)`` is called for each ciphertext this call
+        stores, right after its upload is final and before the next upload or
+        the publish starts, in item order; not for receipts passed in through
+        ``uploaded``. It may return an awaitable, which is awaited. Persist the
+        receipt there and neither a killed process nor a cancelled task loses
+        a paid upload. If it raises, nothing more is uploaded or published,
+        and the error carries every receipt so far, that one included.
+        ``on_upload_session(session)`` does the same for the session of an
+        upload that travels in chunks, before the first chunk is sent, so that
+        a long one goes on from the chunks already stored.
+
+        Raises :class:`cardanowall.client.sealed.SubmitSealedError`, which
+        holds what already exists: the prepared seal, the receipts of the
+        finished uploads, an unfinished upload session and, once assembled,
+        the record bytes. The retry is the same call with those added::
+
+            submit = functools.partial(
+                client.poe.submit_sealed, prepared=prepared, signer=signer, max_usd_micros=cap
+            )
+            try:
+                submission = await submit()
+            except SubmitSealedError as error:
+                submission = await submit(
+                    uploaded=error.uploads,
+                    upload_session=error.upload_session,
+                    record_bytes=error.record_bytes,
+                )
+
+        Nothing is sealed or stored a second time, and with ``record_bytes``
+        exactly those bytes are published: nothing is assembled or signed
+        again, so a publish that got through with only its answer lost is
+        recognised by the gateway and not paid for twice. Every item then
+        needs its receipt in ``uploaded``. Without ``record_bytes`` the retry
+        must run with the same ``signer``, ``supersedes`` and price cap as the
+        first call. No ``Idempotency-Key`` is involved; storage is addressed
+        by the content's hash and the gateway deduplicates the publish on the
+        record bytes.
+
+        A cancelled task raises ``asyncio.CancelledError`` as it is; what
+        ``on_uploaded`` was given is then all there is to continue from.
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _submit_sealed_impl(
-            config,
+        return await sealed.submit_sealed(
+            self._config,
             prepared=prepared,
             signer=signer,
             max_usd_micros=max_usd_micros,
             quote=quote,
             supersedes=supersedes,
-            idempotency_key=idempotency_key,
             chunk_bytes=chunk_bytes,
             uploaded=uploaded,
+            upload_session=upload_session,
+            record_bytes=record_bytes,
+            on_uploaded=on_uploaded,
+            on_upload_session=on_upload_session,
         )
 
     async def publish_sealed(
@@ -612,19 +523,38 @@ class PoeNamespace:
         signer: Signer | None = None,
         max_usd_micros: int | None = None,
         supersedes: str | None = None,
-        idempotency_key: str | None = None,
         chunk_bytes: int | None = None,
+        retry: SubmitSealedError | None = None,
     ) -> SealedSubmission:
         """One-shot sealed publish: seal every item to the recipient public
         keys (age-style sealed envelope), then quote internally, upload each
         ciphertext to Arweave, build the multi-item Label 309 record with the
         resulting ``ar://`` URIs, sign (optional), and submit via /publish.
 
-        Convenient when nothing needs to survive a process crash; a flow that
-        must resume (CI jobs, large ciphertexts) runs the two phases itself —
-        :func:`cardanowall.client.sealed.seal_prepare` and
-        :py:meth:`submit_sealed` — and persists the ``PreparedSeal`` and the
-        ``UploadReceipt`` s.
+        On failure the :class:`cardanowall.client.sealed.SubmitSealedError`
+        holds the prepared seal and everything already stored, and the retry
+        is this same call with that error added::
+
+            publish = functools.partial(
+                client.poe.publish_sealed, items=items, recipients=recipients, signer=signer
+            )
+            try:
+                submission = await publish()
+            except SubmitSealedError as error:
+                submission = await publish(retry=error)
+
+        With ``retry`` the call does not seal again, skips the uploads that
+        finished, continues the one that was cut short, and publishes the
+        record as it was assembled if it got that far. Every other argument
+        must be what it was. Calling this method again without ``retry`` would
+        seal afresh and store a second ciphertext.
+
+        A cancelled task raises ``asyncio.CancelledError`` as it is, and the
+        seal made inside this call and the receipts of what it stored are gone
+        with it. A caller that may cancel (a timeout around the call, a task
+        group that stops its tasks) uses the two phases instead:
+        :func:`cardanowall.client.sealed.seal_prepare`, then
+        :py:meth:`submit_sealed` with ``on_uploaded``.
 
         ``kem`` selects the key-encapsulation mechanism and defaults to
         ``'mlkem768x25519'`` — the post-quantum-safe X-Wing hybrid (ML-KEM-768
@@ -637,19 +567,16 @@ class PoeNamespace:
         ``recipients`` to retain decrypt access — the SDK does NOT inject
         the sender silently.
 
-        ``max_usd_micros`` refuses to publish when the internally fetched
-        quote exceeds the cap (USD micro-cents; 1 USD = 1,000,000). A
-        ciphertext above the resumable threshold (~48 MiB) is uploaded as a
-        resumable session; ``chunk_bytes`` requests its chunk size (the
-        server clamps to its ``max_chunk_bytes``).
+        ``max_usd_micros`` refuses to publish when the price exceeds the cap
+        (USD micro-cents; 1 USD = 1,000,000): the internally fetched quote
+        before anything is stored, and what storage was charged plus what the
+        publish will charge once it is. A ciphertext above the resumable
+        threshold (~48 MiB) is uploaded as a resumable session;
+        ``chunk_bytes`` requests its chunk size (the server clamps to its
+        ``max_chunk_bytes``).
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _publish_sealed_impl(
-            config,
+        return await sealed.publish_sealed(
+            self._config,
             items=items,
             recipients=recipients,
             hash_algs=hash_algs,
@@ -657,8 +584,8 @@ class PoeNamespace:
             signer=signer,
             max_usd_micros=max_usd_micros,
             supersedes=supersedes,
-            idempotency_key=idempotency_key,
             chunk_bytes=chunk_bytes,
+            retry=retry,
         )
 
     async def publish_merkle(
@@ -670,7 +597,6 @@ class PoeNamespace:
         leaf_alg: str | None = None,
         max_usd_micros: int | None = None,
         supersedes: str | None = None,
-        idempotency_key: str | None = None,
         chunk_bytes: int | None = None,
     ) -> PublishMerkleResponse:
         """Merkle batch publish: compute the RFC 9162 §2.1.1 root over N
@@ -680,10 +606,11 @@ class PoeNamespace:
 
         The helper owns the whole priced flow: it quotes internally from the
         exact-width record-size estimate, enforces ``max_usd_micros`` (USD
-        micro-cents), uploads the leaves-list under a deterministic
-        idempotency key derived from its bytes (a retry of the same batch
-        never pays for its storage twice), refreshes the price lock when the
-        upload outlived it, and publishes. The response carries the exact
+        micro-cents), uploads the leaves-list, refreshes the price lock when
+        the upload outlived it, holds what the storage was charged plus what
+        the publish will charge to the same cap, and publishes. Storage is
+        addressed by the content's hash, so a retry of the same batch never
+        pays for its leaves-list twice. The response carries the exact
         published record bytes.
 
         ``leaf_alg`` is the advisory claim written into the uploaded
@@ -696,23 +623,17 @@ class PoeNamespace:
         resumable session; ``chunk_bytes`` requests its chunk size (the server
         clamps to its ``max_chunk_bytes``).
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
         # Cast at the boundary: the helper's signature pins `Literal['sha2-256']`,
         # while this wrapper takes `str` so callers don't have to import the
         # Literal alias.
-        return await _publish_merkle_impl(
-            config,
+        return await publish_helpers.publish_merkle(
+            self._config,
             leaves=leaves,
             signer=signer,
             hash_alg=cast("Any", hash_alg),
             leaf_alg=leaf_alg,
             max_usd_micros=max_usd_micros,
             supersedes=supersedes,
-            idempotency_key=idempotency_key,
             chunk_bytes=chunk_bytes,
         )
 
@@ -731,16 +652,8 @@ class PoeNamespace:
         returned quote may later be passed to
         :py:meth:`submit_passphrase_sealed` via its ``quote`` argument.
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _quote_prepared_passphrase_seal_impl(
-            config,
-            prepared=prepared,
-            signer=signer,
-            supersedes=supersedes,
+        return await sealed.quote_prepared_passphrase_seal(
+            self._config, prepared=prepared, signer=signer, supersedes=supersedes
         )
 
     async def submit_passphrase_sealed(
@@ -751,39 +664,31 @@ class PoeNamespace:
         max_usd_micros: int | None = None,
         quote: QuoteResponse | None = None,
         supersedes: str | None = None,
-        idempotency_key: str | None = None,
         chunk_bytes: int | None = None,
         uploaded: Sequence[UploadReceipt] = (),
+        upload_session: SealedUploadSession | None = None,
+        record_bytes: bytes | bytearray | memoryview | None = None,
+        on_uploaded: OnUploaded | None = None,
+        on_upload_session: OnUploadSession | None = None,
     ) -> SealedSubmission:
-        """Phase 2 of the passphrase flow: submit a prepared passphrase seal —
-        quote → price-cap check → per-item ciphertext upload (skipping items
-        covered by validated ``uploaded`` receipts) → quote refresh if an
-        upload outlived the price lock → encode (optionally sign) → publish.
-
-        Uploads carry a deterministic per-item idempotency key derived from the
-        prepared artifact, so a crash-and-retry can never pay for its storage
-        twice.
-
-        Raises :class:`cardanowall.client.sealed.SubmitSealedError`; when the
-        failure happened after any upload completed, its ``uploads`` attribute
-        carries the finished receipts — persist them and resume by passing them
-        back via ``uploaded``.
+        """Phase 2 of the passphrase flow: submit a prepared passphrase seal.
+        The steps, the arguments, the error and the retry are those of
+        :py:meth:`submit_sealed`; a prepared passphrase seal persists through
+        ``PreparedPassphraseSeal.to_json()`` / ``from_json()`` the same way.
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _submit_passphrase_sealed_impl(
-            config,
+        return await sealed.submit_passphrase_sealed(
+            self._config,
             prepared=prepared,
             signer=signer,
             max_usd_micros=max_usd_micros,
             quote=quote,
             supersedes=supersedes,
-            idempotency_key=idempotency_key,
             chunk_bytes=chunk_bytes,
             uploaded=uploaded,
+            upload_session=upload_session,
+            record_bytes=record_bytes,
+            on_uploaded=on_uploaded,
+            on_upload_session=on_upload_session,
         )
 
     async def publish_passphrase_sealed(
@@ -796,8 +701,8 @@ class PoeNamespace:
         signer: Signer | None = None,
         max_usd_micros: int | None = None,
         supersedes: str | None = None,
-        idempotency_key: str | None = None,
         chunk_bytes: int | None = None,
+        retry: SubmitSealedError | None = None,
     ) -> SealedSubmission:
         """One-shot passphrase publish: seal every item under the shared
         ``passphrase`` (Argon2id-stretched content key, no per-recipient KEM
@@ -805,23 +710,19 @@ class PoeNamespace:
         the record with the resulting ``ar://`` URIs, sign (optional), and
         submit via /publish.
 
-        Convenient when nothing needs to survive a process crash; a flow that
-        must resume runs the two phases itself —
-        :func:`cardanowall.client.sealed.passphrase_seal_prepare` and
-        :py:meth:`submit_passphrase_sealed`.
+        On failure, retry with the same arguments and the
+        :class:`cardanowall.client.sealed.SubmitSealedError` added as
+        ``retry``, as described on :py:meth:`publish_sealed`. A caller that
+        may cancel the task uses the two phases with ``on_uploaded`` instead,
+        for the reason given there.
 
         ``hash_algs`` co-hashes each item under several content-hash algorithms
         (default sha2-256); ``params`` sets the Argon2id work factors (default
         m=65536, t=3, p=4). Anyone who knows the passphrase can decrypt, so
         share it out of band with care.
         """
-        config = _ResolvedPublishConfig(
-            api_key=self._config.api_key,
-            base_url=self._config.base_url,
-            http_client=self._config.http_client,
-        )
-        return await _publish_passphrase_sealed_impl(
-            config,
+        return await sealed.publish_passphrase_sealed(
+            self._config,
             items=items,
             passphrase=passphrase,
             hash_algs=hash_algs,
@@ -829,8 +730,8 @@ class PoeNamespace:
             signer=signer,
             max_usd_micros=max_usd_micros,
             supersedes=supersedes,
-            idempotency_key=idempotency_key,
             chunk_bytes=chunk_bytes,
+            retry=retry,
         )
 
 

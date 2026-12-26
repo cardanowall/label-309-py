@@ -7,9 +7,10 @@ same bytes mirrored into the TypeScript and Rust twins):
 * ``x25519-kek-salt.json`` / ``hybrid-kek-salt.json`` — the per-slot KEK HKDF
   salt is ``SHA-256(label || enc.nonce || <slot KEM material> || pub_R)`` and
   the KEK its HKDF leaf; both pins carry the envelope nonce in the input.
-* ``construction-negative.json`` — the all-zero X25519 shared-secret fold, the
-  hybrid header-binding nonce swap, hybrid per-slot KEK reuse, scheme / aead /
-  kem header flips, and the X-Wing invalid-recipient-key seal rejection.
+* ``construction-negative.json``: the all-zero X25519 shared-secret fold, the
+  hybrid header-binding nonce swap and the X-Wing invalid-recipient-key seal
+  rejection (its envelope-fault groups are read next to the check-order
+  vectors).
 * ``transcript-bytes.json`` — the exact canonicalEncode bytes of
   SLOTS_TRANSCRIPT (both KEMs) and PASSPHRASE_TRANSCRIPT plus the labelled
   item-hashes digests they bind.
@@ -25,7 +26,7 @@ import pytest
 
 from cardanowall._crypto.kdf import hkdf_sha256
 from cardanowall._crypto.kem import x25519_ecdh, x25519_public_key
-from cardanowall._crypto.mlkem768x25519 import xwing_encapsulate, xwing_keygen
+from cardanowall._crypto.mlkem768x25519 import xwing_decapsulate, xwing_keygen
 from cardanowall._crypto.sealed_poe import (
     CARDANO_POE_HKDF_INFO_KEK,
     CARDANO_POE_HKDF_INFO_KEK_MLKEM768X25519,
@@ -33,16 +34,19 @@ from cardanowall._crypto.sealed_poe import (
     EciesSealedPoeError,
     SealedEnvelope,
     SealedSlot,
-    _compute_pw_hash,
-    _compute_slots_hash,
-    _passphrase_transcript,
-    _slots_transcript,
-    _x25519_kek_salt,
-    _xwing_kek_salt,
     ecies_sealed_poe_unwrap,
     ecies_sealed_poe_wrap,
     item_hashes_hash,
 )
+from cardanowall._crypto.sealed_poe.transcript import (
+    compute_pw_hash,
+    compute_slots_hash,
+    passphrase_transcript,
+    slots_transcript,
+    x25519_kek_salt,
+    xwing_kek_salt,
+)
+from cardanowall.testing import xwing_encapsulate_deterministic
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "sealed-poe"
 
@@ -87,7 +91,7 @@ def test_x25519_kek_salt_matches_pinned_vector() -> None:
     epk = x25519_public_key(eph)
     assert epk.hex() == vector["epk_hex"]
 
-    salt = _x25519_kek_salt(nonce, epk, pub)
+    salt = x25519_kek_salt(nonce, epk, pub)
     assert salt.hex() == vector["expected_kek_salt_hex"]
 
     shared = x25519_ecdh(eph, pub)
@@ -107,11 +111,11 @@ def test_hybrid_kek_salt_matches_pinned_vector() -> None:
     assert public_key.hex() == vector["recipient_public_hex"]
     assert len(public_key) == 1216
 
-    kem_ct, shared = xwing_encapsulate(public_key, eseed)
+    kem_ct, shared = xwing_encapsulate_deterministic(public_key, eseed)
     assert kem_ct.hex() == vector["kem_ct_hex"]
     assert len(kem_ct) == 1120
 
-    salt = _xwing_kek_salt(nonce, kem_ct, public_key)
+    salt = xwing_kek_salt(nonce, kem_ct, public_key)
     assert salt.hex() == vector["expected_kek_salt_hex"]
 
     kek = hkdf_sha256(
@@ -146,34 +150,48 @@ def test_hybrid_nonce_swap_breaks_header_binding() -> None:
         assert result.reason == vector["expected_reason"], vector["name"]
 
 
-def test_header_flips_and_hybrid_duplicates_raise_typed_codes() -> None:
-    corpus = _load("construction-negative.json")
-    for vector in corpus["header_flip_vectors"] + corpus["hybrid_duplicate_kem_ct_vectors"]:
-        with pytest.raises(EciesSealedPoeError) as exc:
-            ecies_sealed_poe_unwrap(
-                envelope=_envelope_from_fixture(vector["envelope"]),
-                ciphertext=bytes.fromhex(str(vector["ciphertext_hex"])),
-                hashes=_hashes_from_fixture(vector["hashes"]),
-                recipient_secret_key=bytes.fromhex(str(vector["recipient_secret_hex"])),
-            )
-        assert exc.value.code == vector["expected_error_code"], vector["name"]
+def test_low_order_x25519_half_is_a_defined_xwing_decapsulation() -> None:
+    for vector in _load("low-order-points.json")["decapsulation_vectors"]:
+        shared = xwing_decapsulate(
+            bytes.fromhex(str(vector["sk_seed_hex"])), bytes.fromhex(str(vector["enc_hex"]))
+        )
+        assert shared.hex() == vector["expected_ss_hex"], vector["name"]
 
 
-def test_xwing_invalid_recipient_pk_is_rejected_at_seal() -> None:
-    corpus = _load("construction-negative.json")
-    for vector in corpus["xwing_invalid_recipient_pk_vectors"]:
-        invalid_pub = bytes.fromhex(str(vector["recipient_public_hex"]))
-        assert len(invalid_pub) == 1216
+def test_a_low_order_slot_decides_nothing_about_the_other_slots() -> None:
+    for vector in _load("low-order-points.json")["envelope_vectors"]:
+        result = ecies_sealed_poe_unwrap(
+            envelope=_envelope_from_fixture(vector["envelope"]),
+            ciphertext=bytes.fromhex(str(vector["ciphertext_hex"])),
+            hashes=_hashes_from_fixture(vector["hashes"]),
+            recipient_secret_key=bytes.fromhex(str(vector["recipient_secret_hex"])),
+        )
+        assert result.matched is vector["expected_matched"], vector["name"]
+        if result.matched:
+            assert result.plaintext is not None, vector["name"]
+            assert result.plaintext.hex() == vector["expected_plaintext_hex"], vector["name"]
+        else:
+            assert result.reason == vector["expected_reason"], vector["name"]
+
+
+def test_an_invalid_recipient_key_is_refused_at_seal_time() -> None:
+    # A small-order X25519 point (either KEM) and an X-Wing key whose ML-KEM
+    # half fails the modulus check. The content does not match the hashes
+    # either: the key is judged first, and nothing is drawn or derived for it.
+    vectors = [
+        *_load("low-order-points.json")["recipient_key_vectors"],
+        *_load("construction-negative.json")["xwing_invalid_recipient_pk_vectors"],
+    ]
+    for vector in vectors:
         with pytest.raises(EciesSealedPoeError) as exc:
             ecies_sealed_poe_wrap(
                 plaintext=b"never sealed",
-                recipient_public_keys=[invalid_pub],
+                recipient_public_keys=[bytes.fromhex(str(vector["recipient_public_hex"]))],
                 hashes={"sha2-256": bytes(32)},
-                kem="mlkem768x25519",
-                eseeds=[bytes.fromhex(str(vector["eseed_hex"]))],
-                skip_shuffle=True,
+                kem=str(vector.get("kem", "mlkem768x25519")),
             )
         assert exc.value.code == vector["expected_error_code"], vector["name"]
+        assert exc.value.index == 0, vector["name"]
 
 
 def _slots_from_wrap(filename: str, kem: str) -> tuple[bytes, tuple[SealedSlot, ...], bytes]:
@@ -213,10 +231,10 @@ def test_transcript_bytes_match_pinned_vectors() -> None:
             assert nonce.hex() == vector["nonce_hex"], name
             assert hashes_hash.hex() == vector["expected_hashes_hash_hex"], name
 
-            transcript = _slots_transcript(nonce, slots, kem, hashes_hash)
+            transcript = slots_transcript(nonce, slots, kem, hashes_hash)
             assert transcript.hex() == vector["expected_slots_transcript_canonical_hex"], name
 
-            slots_hash = _compute_slots_hash(nonce, slots, kem, hashes_hash)
+            slots_hash = compute_slots_hash(nonce, slots, kem, hashes_hash)
             assert slots_hash.hex() == vector["expected_slots_hash_hex"], name
             saw_x25519 = saw_x25519 or kem == "x25519"
             saw_hybrid = saw_hybrid or kem == "mlkem768x25519"
@@ -231,9 +249,9 @@ def test_transcript_bytes_match_pinned_vectors() -> None:
             hashes_hash = item_hashes_hash(_hashes_from_fixture(vector["hashes"]))
             assert hashes_hash.hex() == vector["expected_hashes_hash_hex"], name
 
-            transcript = _passphrase_transcript(nonce, salt, params, hashes_hash)
+            transcript = passphrase_transcript(nonce, salt, params, hashes_hash)
             assert transcript.hex() == vector["expected_passphrase_transcript_canonical_hex"], name
-            pw_hash = _compute_pw_hash(nonce, salt, params, hashes_hash)
+            pw_hash = compute_pw_hash(nonce, salt, params, hashes_hash)
             assert pw_hash.hex() == vector["expected_pw_hash_hex"], name
             saw_passphrase = True
     assert saw_hashes and saw_x25519 and saw_hybrid and saw_passphrase

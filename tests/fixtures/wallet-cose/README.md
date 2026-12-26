@@ -1,16 +1,17 @@
-# wallet-cose fixtures — Python mirror
+# wallet-cose shape vectors
 
-**This directory is a byte-identical mirror.** Do not author fixtures here
-directly.
+Per-wallet `COSE_Sign1` verification vectors, read by
+`tests/wallet_cose/test_verify_fixtures.py`. Six wallet families × four variants
+(`positive`, `tampered-address`, `missing-address`, `wrong-network-header`) = 24
+JSON files.
 
-The canonical source is the `@cardanowall/sdk-ts` wallet-cose fixture tree. The
-regenerator on the TypeScript side (`_build-tampered-fixtures.test.ts`) writes
-the 18 tamper variants byte-identically to both trees in one shot.
+The files are copies of the `wallet-cose/` area of the Label 309 conformance
+corpus, which owns them. Do not edit them here. The TypeScript SDK carries the
+same copies, together with the recipe that rebuilds the bytes from their pinned
+inputs.
 
-Positive fixtures are real wallet captures recorded via the TypeScript stack's
-dev-only wallet-capture page; mirror them across byte-for-byte. Then verify
-with the cross-language parity check.
-
-See the `@cardanowall/sdk-ts` wallet-cose README for the full capture protocol,
-JSON schema, synthetic-tamper construction rules, determinism-freeze rule, and
-re-capture workflow on wallet updates.
+They are **synthetic shape vectors**: each one models the CIP-30 `signData`
+wire form of the inline-`cose_key` signing path, and every key in it is derived
+from a pinned label. No wallet build produced any of these bytes. A positive
+vector MUST verify; a negative vector MUST be rejected with
+`WALLET_ADDRESS_MISMATCH`.

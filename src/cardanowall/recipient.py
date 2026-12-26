@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ._crypto.white_space import trim_white_space
+
 _BECH32_ALPHABET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 _POLYMOD_GENERATORS = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
 # BIP-173 bech32 (not bech32m). The checksum constant 1 distinguishes the two.
@@ -124,11 +126,13 @@ def parse_age_recipient(recipient: str) -> ParsedAgeRecipient:
     The inverse of :func:`encode_age_x25519_recipient` /
     :func:`encode_age_xwing_recipient`, routing on the bech32 HRP. A sender takes
     a recipient string a peer shared and recovers the exact public key (and which
-    KEM it belongs to) needed to seal a record to them. Surrounding whitespace is
-    tolerated so pasted strings parse. Raises ``ValueError`` on an unknown HRP, a
-    bad checksum, or a key length that does not match the HRP's KEM.
+    KEM it belongs to) needed to seal a record to them. Surrounding white space
+    is tolerated so pasted strings parse; a byte order mark is not white space
+    and is refused like any foreign character. Raises ``ValueError`` on an
+    unknown HRP, a bad checksum, or a key length that does not match the HRP's
+    KEM.
     """
-    hrp, data = _bech32_decode_no_limit(recipient.strip())
+    hrp, data = _bech32_decode_no_limit(trim_white_space(recipient))
     if hrp == _X25519_HRP:
         if len(data) != _X25519_PUBLIC_KEY_BYTES:
             raise ValueError("parse_age_recipient: age recipient must carry a 32-byte X25519 key")

@@ -7,7 +7,8 @@ string it must encode to and decode back from. Passing this proves the Python
 codec addresses the same identities with the same strings on the wire, and that
 it validates the HRP exactly: HRP ``age`` renders the visible ``age1...`` prefix
 and HRP ``age1pqc`` renders ``age1pqc1...`` (the leading ``1`` is the Bech32
-separator, not part of the HRP).
+separator, not part of the HRP). ``seed-derive/seed-white-space.json`` pins which
+characters around a pasted string are white space.
 """
 
 from __future__ import annotations
@@ -24,8 +25,13 @@ from cardanowall.recipient import (
     parse_age_recipient,
 )
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "seed-derive" / "recipient-strings-kat.json"
-_VECTORS = json.loads(_FIXTURE.read_text())["vectors"]
+_FIXTURES = Path(__file__).parent / "fixtures" / "seed-derive"
+_VECTORS = json.loads((_FIXTURES / "recipient-strings-kat.json").read_text(encoding="utf-8"))[
+    "vectors"
+]
+_PASTED_VECTORS = json.loads((_FIXTURES / "seed-white-space.json").read_text(encoding="utf-8"))[
+    "recipient_vectors"
+]
 
 
 def _encode(kem: str, public_key: bytes) -> str:
@@ -59,6 +65,20 @@ def test_renders_visible_prefix_the_hrp_implies(vector: dict[str, str]) -> None:
     assert vector["recipient"].startswith(visible_prefix)
 
 
+@pytest.mark.parametrize("vector", _PASTED_VECTORS, ids=lambda v: v["name"])
+def test_reads_a_pasted_recipient(vector: dict[str, object]) -> None:
+    # Only White_Space around the string is tolerated.
+    text = vector["input"]
+    assert isinstance(text, str)
+    if vector.get("expected_rejected") is True:
+        with pytest.raises(ValueError):
+            parse_age_recipient(text)
+        return
+    parsed = parse_age_recipient(text)
+    assert parsed.kem == vector["expected_kem"]
+    assert parsed.public_key.hex() == vector["expected_public_key_hex"]
+
+
 def test_rejects_age1pqc_string_carrying_x25519_length_key() -> None:
     # HRP is validated exactly: a checksum-valid string under the hybrid HRP that
     # carries a 32-byte payload must be rejected, not mis-routed to x25519.
@@ -76,3 +96,12 @@ def test_rejects_unrecognized_hrp() -> None:
     unknown_hrp = bech32_encode_no_limit("xyz", x25519_key)
     with pytest.raises(ValueError, match="unrecognized recipient prefix"):
         parse_age_recipient(unknown_hrp)
+
+
+def test_white_space_inside_a_long_pasted_string_is_refused_in_linear_time() -> None:
+    # Only the ends are trimmed, in one pass each. A trim that retries from
+    # every position of the inner run takes minutes on this input.
+    key = next(v for v in _VECTORS if v["kem"] == "x25519")["recipient"]
+    pasted = key[:10] + " " * 400_000 + key[10:]
+    with pytest.raises(ValueError):
+        parse_age_recipient(pasted)

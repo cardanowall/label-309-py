@@ -2,7 +2,7 @@
   "auditTrail": [
     {
       "bytes": 570,
-      "durationMs": 1,
+      "durationMs": 0,
       "method": "POST",
       "purpose": "cardano",
       "status": 200,
@@ -10,7 +10,7 @@
     },
     {
       "bytes": 156,
-      "durationMs": 1,
+      "durationMs": 0,
       "method": "POST",
       "purpose": "cardano",
       "status": 200,
@@ -18,7 +18,7 @@
     },
     {
       "bytes": 27,
-      "durationMs": 1,
+      "durationMs": 0,
       "method": "GET",
       "purpose": "cardano",
       "status": 200,
@@ -27,6 +27,16 @@
   ],
   "block_slot": 100004020,
   "block_time": 1700004020,
+  "chainFactSources": [
+    {
+      "block_slot": 100004020,
+      "block_time": 1700004020,
+      "confirmationDepth": 33,
+      "provider": "koios",
+      "source": "explorer",
+      "url": "https://api.koios.rest/api/v1"
+    }
+  ],
   "confirmationDepth": 33,
   "confirmationThreshold": 15,
   "exitCode": 0,

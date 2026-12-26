@@ -2,7 +2,7 @@
   "auditTrail": [
     {
       "bytes": 395,
-      "durationMs": 1,
+      "durationMs": 0,
       "method": "GET",
       "purpose": "cardano",
       "status": 200,
@@ -10,7 +10,7 @@
     },
     {
       "bytes": 66,
-      "durationMs": 1,
+      "durationMs": 0,
       "method": "GET",
       "purpose": "cardano",
       "status": 200,
@@ -18,7 +18,7 @@
     },
     {
       "bytes": 36,
-      "durationMs": 1,
+      "durationMs": 0,
       "method": "GET",
       "purpose": "cardano",
       "status": 200,
@@ -27,6 +27,16 @@
   ],
   "block_slot": 100006420,
   "block_time": 1700006420,
+  "chainFactSources": [
+    {
+      "block_slot": 100006420,
+      "block_time": 1700006420,
+      "confirmationDepth": 23,
+      "provider": "blockfrost",
+      "source": "explorer",
+      "url": "https://cardano-mainnet.blockfrost.io/api/v0"
+    }
+  ],
   "confirmationDepth": 23,
   "confirmationThreshold": 15,
   "exitCode": 0,

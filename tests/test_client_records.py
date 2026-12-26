@@ -1,15 +1,10 @@
 """Unit tests for client.records.* — the records read namespace that wraps
-``GET /api/v1/records`` and ``GET /api/v1/records/{tx_hash}``.
+``GET /api/v1/records``, ``GET /api/v1/records/count`` and
+``GET /api/v1/records/{tx_hash}``.
 
-Test shape mirrors the server fixture: we assert on the actual HTTP request
-shape (URL, method, headers, body) AND on the response being parsed into the
-typed ``RecordResource`` JSON.
-
-The previous incarnation of these tests (under ``client.poe.get``) was
-mock-asserts-input — it would have continued to pass even when the methods
-hit a non-existent ``/api/v1/poe/{tx_hash}`` URL. The fixtures below come
-from the real server response shape (the RecordResource projection the
-indexer serves).
+Each test asserts on the HTTP request that was actually made (URL, method,
+headers) and on the response parsed into the typed ``RecordResource`` JSON.
+The fixtures follow the response shape a gateway serves.
 """
 
 from __future__ import annotations
@@ -147,6 +142,73 @@ def test_list_omits_sealed_filter_and_query_when_no_input() -> None:
     asyncio.run(run())
 
 
+def test_list_forwards_every_filter_the_count_takes() -> None:
+    async def run() -> None:
+        captured: dict[str, object] = {}
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            captured["path"] = req.url.path
+            captured["query"] = dict(req.url.params)
+            return httpx.Response(200, json=_records_list_envelope([]))
+
+        async with _client_with_handler(handler) as client:
+            await client.records.list(
+                {
+                    "signer": "b" * 64,
+                    "scheme": 2,
+                    "sealed": True,
+                    "from_block": 100,
+                    "to_block": 200,
+                    "from_time": "2026-01-01T00:00:00Z",
+                    "to_time": "2026-02-01T00:00:00Z",
+                    "limit": 10,
+                }
+            )
+
+        assert captured["path"] == "/api/v1/records"
+        assert captured["query"] == {
+            "signer": "b" * 64,
+            "scheme": "2",
+            "sealed": "true",
+            "from_block": "100",
+            "to_block": "200",
+            "from_time": "2026-01-01T00:00:00Z",
+            "to_time": "2026-02-01T00:00:00Z",
+            "limit": "10",
+        }
+
+    asyncio.run(run())
+
+
+def test_list_returns_a_record_that_no_transaction_carries_yet() -> None:
+    async def run() -> None:
+        pending = _record_fixture(
+            id="poe_06bqrjg0csvqfanaqexvqexvqc",
+            tx_hash=None,
+            status="submitting",
+            block_height=None,
+            block_time=None,
+            num_confirmations=0,
+        )
+        page = _records_list_envelope([pending, _record_fixture()])
+
+        def handler(_req: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=page)
+
+        async with _client_with_handler(handler) as client:
+            out = await client.records.list()
+
+        # The owner sees its own record while it is still being submitted: it
+        # has an id and no transaction hash.
+        assert out["data"][0]["tx_hash"] is None
+        assert out["data"][0].get("id") == "poe_06bqrjg0csvqfanaqexvqexvqc"
+        assert out["data"][1]["tx_hash"] == TX_HASH
+        # The tip is derived from the anchored row alone.
+        assert out["tip_block_height"] == 12_345_777
+
+    asyncio.run(run())
+
+
 def test_list_honours_gateway_supplied_tip_block_height() -> None:
     async def run() -> None:
         page = _records_list_envelope([_record_fixture()], tip_block_height=9000)
@@ -228,6 +290,35 @@ def test_get_surfaces_owner_only_account_id_when_server_includes_it() -> None:
         async with _client_with_handler(handler) as client:
             out = await client.records.get(TX_HASH)
             assert out["account_id"] == ACCOUNT_ID
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("value", "segment"),
+    [
+        ("count", "count"),
+        ("../poe/quote", "..%2Fpoe%2Fquote"),
+        ("ab?scheme=1", "ab%3Fscheme%3D1"),
+        ("ab#fragment", "ab%23fragment"),
+        ("a b", "a%20b"),
+    ],
+)
+def test_get_sends_its_argument_as_one_path_segment(value: str, segment: str) -> None:
+    """Whatever the argument holds, it names one record under ``/records/``: it
+    cannot reach another route, add a query or cut the path short."""
+
+    async def run() -> None:
+        captured: dict[str, object] = {}
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            captured["raw_path"] = req.url.raw_path.decode("ascii")
+            return httpx.Response(200, json=_record_fixture())
+
+        async with _client_with_handler(handler) as client:
+            await client.records.get(value)
+
+        assert captured["raw_path"] == f"/api/v1/records/{segment}"
 
     asyncio.run(run())
 
@@ -370,21 +461,25 @@ def test_count_rejects_non_hex_signer_client_side() -> None:
     asyncio.run(run())
 
 
-def test_count_sealed_false_serializes_false() -> None:
+def test_sealed_false_is_no_filter_for_the_list_or_the_count() -> None:
+    """``sealed`` only narrows: ``False`` asks for every scheme, exactly as
+    leaving it out does, so nothing is sent for it."""
+
     async def run() -> None:
-        captured: dict[str, object] = {}
+        queries: list[dict[str, str]] = []
 
         def handler(req: httpx.Request) -> httpx.Response:
-            captured["params"] = dict(req.url.params)
-            return httpx.Response(
-                200, json={"object": "count", "count": 0, "url": "/api/v1/records/count"}
-            )
+            queries.append(dict(req.url.params))
+            if req.url.path.endswith("/count"):
+                return httpx.Response(
+                    200, json={"object": "count", "count": 0, "url": "/api/v1/records/count"}
+                )
+            return httpx.Response(200, json=_records_list_envelope([]))
 
         async with _client_with_handler(handler) as client:
+            await client.records.list({"sealed": False})
             await client.records.count({"signer": "c" * 64, "sealed": False})
 
-        params = captured["params"]
-        assert isinstance(params, dict)
-        assert params["sealed"] == "false"
+        assert queries == [{}, {"signer": "c" * 64}]
 
     asyncio.run(run())

@@ -22,11 +22,12 @@ from cardanowall._crypto.kem import X25519LowOrderPointError, x25519_ecdh, x2551
 from cardanowall._crypto.sealed_poe import (
     TRIAL_DECRYPT_KIND_NO_MATCH,
     SealedEnvelope,
+    SealedPoeOutput,
     SealedSlot,
     ecies_sealed_poe_trial_decrypt,
     ecies_sealed_poe_unwrap,
-    ecies_sealed_poe_wrap,
 )
+from cardanowall.testing import ecies_sealed_poe_wrap_deterministic
 
 # Canonical small-order Curve25519 u-coordinates (RFC 7748 §6.1 + an order-8
 # point). Each makes the X25519 shared secret all-zero, so a conformant KEM
@@ -65,16 +66,29 @@ _SIBLING_PLAINTEXT = b"low-order-epk-regression"
 _SIBLING_HASHES = _hashes_for(_SIBLING_PLAINTEXT)
 
 
+def _seal_in_recipient_order(
+    plaintext: bytes, recipient_public_keys: list[bytes], hashes: dict[str, bytes]
+) -> SealedPoeOutput:
+    # The slots must keep the order of the recipients, so that a test can alter
+    # the slot of a known recipient: the public seal shuffles them.
+    return ecies_sealed_poe_wrap_deterministic(
+        plaintext=plaintext,
+        recipient_public_keys=recipient_public_keys,
+        hashes=hashes,
+        kem="x25519",
+        cek=_det_priv(0x70),
+        nonce=bytes(range(24)),
+        ephemeral_secrets=[_det_priv(0x30 + i) for i in range(len(recipient_public_keys))],
+    )
+
+
 def _all_low_order_envelope(low_order_epk: bytes) -> tuple[SealedEnvelope, bytes]:
     recipient_public_keys = [
         x25519_public_key(_det_priv(0x11)),
         x25519_public_key(_det_priv(0x55)),
     ]
-    out = ecies_sealed_poe_wrap(
-        plaintext=_ALL_LOW_ORDER_PLAINTEXT,
-        recipient_public_keys=recipient_public_keys,
-        hashes=_ALL_LOW_ORDER_HASHES,
-        skip_shuffle=True,
+    out = _seal_in_recipient_order(
+        _ALL_LOW_ORDER_PLAINTEXT, recipient_public_keys, _ALL_LOW_ORDER_HASHES
     )
     # Clobber both slots with low-order points so every slot's shared secret is
     # all-zero, but give each a DISTINCT epk: an envelope with duplicate per-slot
@@ -103,14 +117,10 @@ def _all_low_order_envelope(low_order_epk: bytes) -> tuple[SealedEnvelope, bytes
 def _envelope_with_low_order_slot(low_order_epk: bytes) -> tuple[SealedEnvelope, bytes, bytes]:
     recipient_priv = _det_priv(0x20)
     other_priv = _det_priv(0x60)
-    out = ecies_sealed_poe_wrap(
-        plaintext=_SIBLING_PLAINTEXT,
-        recipient_public_keys=[
-            x25519_public_key(recipient_priv),
-            x25519_public_key(other_priv),
-        ],
-        hashes=_SIBLING_HASHES,
-        skip_shuffle=True,
+    out = _seal_in_recipient_order(
+        _SIBLING_PLAINTEXT,
+        [x25519_public_key(recipient_priv), x25519_public_key(other_priv)],
+        _SIBLING_HASHES,
     )
     # Clobber slot 1's epk with the low-order point. Slot 0 is still a real wrap
     # for recipient_priv (so a CEK is recovered), but slots_mac no longer matches

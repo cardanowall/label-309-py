@@ -24,14 +24,17 @@ from cardanowall._crypto.sealed_poe import (
     EciesSealedPoeError,
     SealedEnvelope,
     SealedSlot,
-    _compute_slots_hash,
-    _slots_mac_from_hash,
-    _x25519_kek_salt,
-    _xwing_kek_salt,
     ecies_sealed_poe_unwrap,
     ecies_sealed_poe_wrap,
     item_hashes_hash,
 )
+from cardanowall._crypto.sealed_poe.transcript import (
+    compute_slots_hash,
+    slots_mac_from_hash,
+    x25519_kek_salt,
+    xwing_kek_salt,
+)
+from cardanowall.testing import ecies_sealed_poe_wrap_deterministic
 
 
 def _priv(seed: int) -> bytes:
@@ -55,6 +58,7 @@ def test_classical_roundtrip() -> None:
         plaintext=plaintext,
         recipient_public_keys=[x25519_public_key(priv)],
         hashes=hashes,
+        kem="x25519",
     )
     res = ecies_sealed_poe_unwrap(
         envelope=out.envelope, ciphertext=out.ciphertext, hashes=hashes, recipient_secret_key=priv
@@ -89,6 +93,7 @@ def test_large_multi_chunk_roundtrip() -> None:
         plaintext=plaintext,
         recipient_public_keys=[x25519_public_key(priv)],
         hashes=hashes,
+        kem="x25519",
     )
     # Two chunks → two 16-byte tags.
     assert len(out.ciphertext) == len(plaintext) + 32
@@ -109,13 +114,14 @@ def test_content_not_encrypted_under_cek_directly() -> None:
     nonce = b"\x33" * 24
     plaintext = b"payload-key separation"
     hashes = _hashes_for(plaintext)
-    out = ecies_sealed_poe_wrap(
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=plaintext,
         recipient_public_keys=[x25519_public_key(priv)],
         hashes=hashes,
+        kem="x25519",
         cek=cek,
         nonce=nonce,
-        skip_shuffle=True,
+        ephemeral_secrets=[_priv(0x24)],
     )
     with pytest.raises(StreamTamperedError):
         stream_open(cek, out.ciphertext)
@@ -134,7 +140,10 @@ def test_nonce_swap_fails_decryption() -> None:
     plaintext = b"nonce binding"
     hashes = _hashes_for(plaintext)
     out = ecies_sealed_poe_wrap(
-        plaintext=plaintext, recipient_public_keys=[x25519_public_key(priv)], hashes=hashes
+        plaintext=plaintext,
+        recipient_public_keys=[x25519_public_key(priv)],
+        hashes=hashes,
+        kem="x25519",
     )
     swapped = SealedEnvelope(
         scheme=1,
@@ -160,22 +169,23 @@ def test_slots_mac_is_hmac_over_slots_hash() -> None:
     nonce = b"\x77" * 24
     plaintext = b"mac-over-hash"
     hashes = _hashes_for(plaintext)
-    out = ecies_sealed_poe_wrap(
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=plaintext,
         recipient_public_keys=[x25519_public_key(priv)],
         hashes=hashes,
+        kem="x25519",
         cek=cek,
         nonce=nonce,
-        skip_shuffle=True,
+        ephemeral_secrets=[_priv(0x4A)],
     )
     hashes_hash = item_hashes_hash(hashes)
-    slots_hash = _compute_slots_hash(nonce, out.envelope.slots, "x25519", hashes_hash)
+    slots_hash = compute_slots_hash(nonce, out.envelope.slots, "x25519", hashes_hash)
     assert len(slots_hash) == 32
-    expected_mac = _slots_mac_from_hash(cek, slots_hash)
+    expected_mac = slots_mac_from_hash(cek, slots_hash)
     assert out.envelope.slots_mac == expected_mac
     # A different hashes map yields a different transcript hash.
     other_hash = item_hashes_hash(_hashes_for(b"other"))
-    assert _compute_slots_hash(nonce, out.envelope.slots, "x25519", other_hash) != slots_hash
+    assert compute_slots_hash(nonce, out.envelope.slots, "x25519", other_hash) != slots_hash
 
 
 def test_item_hashes_hash_requires_a_content_hash() -> None:
@@ -197,11 +207,11 @@ def test_x25519_kek_salt_binds_nonce_epk_and_recipient() -> None:
     nonce = b"\x10" * 24
     epk = x25519_public_key(_priv(0x31))
     pub = x25519_public_key(_priv(0x33))
-    salt = _x25519_kek_salt(nonce, epk, pub)
+    salt = x25519_kek_salt(nonce, epk, pub)
     assert len(salt) == 32
-    assert _x25519_kek_salt(bytes((b + 1) & 0xFF for b in nonce), epk, pub) != salt
-    assert _x25519_kek_salt(nonce, x25519_public_key(_priv(0x35)), pub) != salt
-    assert _x25519_kek_salt(nonce, epk, x25519_public_key(_priv(0x37))) != salt
+    assert x25519_kek_salt(bytes((b + 1) & 0xFF for b in nonce), epk, pub) != salt
+    assert x25519_kek_salt(nonce, x25519_public_key(_priv(0x35)), pub) != salt
+    assert x25519_kek_salt(nonce, epk, x25519_public_key(_priv(0x37))) != salt
     expected = hashlib.sha256(b"cardano-poe-x25519-kek-salt-v1" + nonce + epk + pub).digest()
     assert salt == expected
 
@@ -215,18 +225,17 @@ def test_hybrid_kek_salt_binds_nonce_kem_ct_and_recipient_pub() -> None:
         recipient_public_keys=[pub],
         hashes=hashes,
         kem="mlkem768x25519",
-        skip_shuffle=True,
     )
     nonce = out.envelope.nonce
     slot = out.envelope.slots[0]
     assert slot.kem_ct is not None
-    salt = _xwing_kek_salt(nonce, slot.kem_ct, pub)
+    salt = xwing_kek_salt(nonce, slot.kem_ct, pub)
     assert len(salt) == 32
     other_pub, _ = xwing_keygen(b"\x99" * 32)
-    assert _xwing_kek_salt(nonce, slot.kem_ct, other_pub) != salt
+    assert xwing_kek_salt(nonce, slot.kem_ct, other_pub) != salt
     flipped = bytes([slot.kem_ct[0] ^ 0x01]) + slot.kem_ct[1:]
-    assert _xwing_kek_salt(nonce, flipped, pub) != salt
-    assert _xwing_kek_salt(bytes((b + 1) & 0xFF for b in nonce), slot.kem_ct, pub) != salt
+    assert xwing_kek_salt(nonce, flipped, pub) != salt
+    assert xwing_kek_salt(bytes((b + 1) & 0xFF for b in nonce), slot.kem_ct, pub) != salt
     expected = hashlib.sha256(b"cardano-poe-xwing-kek-salt-v1" + nonce + slot.kem_ct + pub).digest()
     assert salt == expected
 
@@ -267,7 +276,7 @@ def test_unwrap_rejects_duplicate_x25519_epk() -> None:
         plaintext=plaintext,
         recipient_public_keys=[x25519_public_key(priv)],
         hashes=hashes,
-        skip_shuffle=True,
+        kem="x25519",
     )
     dup = SealedEnvelope(
         scheme=1,
@@ -292,12 +301,14 @@ def test_wrap_rejects_duplicate_recipient_with_reused_ephemeral() -> None:
     pub = x25519_public_key(priv)
     plaintext = b"dup recipient"
     with pytest.raises(EciesSealedPoeError) as exc:
-        ecies_sealed_poe_wrap(
+        ecies_sealed_poe_wrap_deterministic(
             plaintext=plaintext,
             recipient_public_keys=[pub, pub],
             hashes=_hashes_for(plaintext),
+            kem="x25519",
+            cek=_priv(0x62),
+            nonce=bytes(24),
             ephemeral_secrets=[_priv(0x60), _priv(0x60)],
-            skip_shuffle=True,
         )
     assert exc.value.code == "ENC_SLOTS_DUPLICATE_KEM_MATERIAL"
 
@@ -311,7 +322,6 @@ def test_unwrap_rejects_duplicate_hybrid_kem_ct() -> None:
         recipient_public_keys=[pub],
         hashes=hashes,
         kem="mlkem768x25519",
-        skip_shuffle=True,
     )
     slot = out.envelope.slots[0]
     dup = SealedEnvelope(
@@ -353,11 +363,16 @@ def test_all_zero_slot_with_live_sibling_yields_tampered_header() -> None:
     other = _priv(0x74)
     plaintext = b"all-zero sibling"
     hashes = _hashes_for(plaintext)
-    out = ecies_sealed_poe_wrap(
+    # Fixed secrets keep the slots in recipient order, so the slot that is
+    # altered is the other recipient's.
+    out = ecies_sealed_poe_wrap_deterministic(
         plaintext=plaintext,
         recipient_public_keys=[x25519_public_key(recipient), x25519_public_key(other)],
         hashes=hashes,
-        skip_shuffle=True,
+        kem="x25519",
+        cek=_priv(0x76),
+        nonce=bytes(range(24)),
+        ephemeral_secrets=[_priv(0x78), _priv(0x7A)],
     )
     slots = (out.envelope.slots[0], SealedSlot(epk=bytes(32), wrap=out.envelope.slots[1].wrap))
     env = SealedEnvelope(

@@ -34,22 +34,402 @@ Requires **Python 3.11+**. The SDK is async-canonical (built on
 `httpx.AsyncClient`); every client method returns a coroutine. For synchronous
 use, wrap calls in `asyncio.run(...)`.
 
+The hybrid KEM (`mlkem768x25519`) runs on the ML-KEM-768 of the `cryptography`
+package, that is, of the OpenSSL it is linked against. The wheels `cryptography`
+publishes include it. On an installation whose OpenSSL has no ML-KEM, every
+hybrid operation raises `MlKemUnavailableError`, which says exactly that; it is
+never reported as a wrong key or a damaged record, and `verify_tx` raises it
+too instead of giving a verdict when it holds keys for a hybrid record. The
+classical `x25519` path does not depend on it.
+
 ## Quick start
 
-### Verify any Label 309 record — standalone, no service dependency
+### Verify a record (standalone: no gateway, no issuer trust)
 
-`verify_tx` is the full public/recipient verifier. Given a Cardano transaction
-hash it fetches the metadata from a public explorer, runs structural validation,
-verifies record signatures, recomputes Merkle roots, and returns a discriminated
-report. No issuer server is contacted.
+`verify_tx` reads the transaction from a public chain explorer, binds its bytes
+to the hash, takes the label 309 metadata out of it, runs the structural
+validator, compares the confirmation depth, verifies the record signatures, and
+fetches and checks the content the record points to. It contacts the explorers
+and storage gateways of the run and nothing else.
 
 ```python
 import asyncio
 from cardanowall import verify_tx, VerifyTxInput
 
-report = asyncio.run(verify_tx(VerifyTxInput(tx_hash="<64-char hex tx hash>")))
+report = asyncio.run(verify_tx(VerifyTxInput(tx_hash="<64 hex characters>")))
+
 print(report.verdict)  # "valid" | "pending" | "unverifiable" | "failed"
+print(report.exit_code)  # 0 valid, 1 failed, 2 unverifiable, 3 pending
+print(report.record)  # the decoded Label 309 record
+print(report.issues)  # every finding: code, severity, path, message
+print(report.items, report.merkle)  # one content_check per claim
+print(report.audit_trail)  # one row per network call of the run
 ```
+
+`failed` says the record is wrong, whoever verifies it, with one exception:
+beside `SERVICE_INDEPENDENCE_VIOLATION` it speaks of the hosts this run was set
+up to use. `unverifiable` says this
+run could not establish something (an explorer or a gateway did not answer, a
+limit was reached, a key was not the right one) and another run may. `pending`
+says the transaction is not yet as deep as `confirmation_depth_threshold`
+(default 15). `verify_report_to_dict(report)` gives the report as plain JSON
+values, under the member names every implementation writes.
+
+Where the run goes is yours to say. Each list is asked in order:
+
+| Option                  | Default                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `cardano_network`       | `"mainnet"` (or `"preprod"`)                                                                |
+| `cardano_gateway_chain` | the public Koios endpoint of the network                                                    |
+| `blockfrost_project_id` | none; when given, Blockfrost is asked after the Koios chain                                 |
+| `min_explorers`         | 1; that many explorers must serve the transaction and agree on its block                    |
+| `arweave_gateway_chain` | `ARWEAVE_GATEWAY_DEFAULTS`                                                                  |
+| `ipfs_gateway_chain`    | none: without one, an `ipfs://` URI is declined                                             |
+| `deny_hosts`            | none; hosts the run must not contact (see below)                                            |
+| `fetch_content`         | `True`; `False` fetches no content: a claim whose bytes you did not supply is `not_checked` |
+
+Nothing is sent to a host of `deny_hosts`, and a run that is set up to use one
+is `failed` with `SERVICE_INDEPENDENCE_VIOLATION`. A listed explorer ends the
+run before any explorer is asked. A listed storage gateway does not end it: it
+is reported at each URI it would have served, and the other gateways and claims
+are checked all the same. The list compares names and IP literals and does not
+resolve names.
+
+Every argument is checked before the first request. One that cannot be used
+raises `VerifierInputError`, whose `field` names it, so a mistake of the caller
+is never reported as a statement about a record.
+
+When you already hold the record body and the facts of its block, for instance
+from an index, `verify_resolved(VerifyResolvedInput(tx_hash=..., metadata_cbor=...,
+confirmation_depth=..., block_time=...))` runs the same pipeline without asking
+an explorer. The report says that the chain facts are the caller's word
+(`chain_fact_sources`). Pass `tx_cbor` as well and the body is bound to the
+transaction.
+
+#### Sealed records: reading what was sent to you
+
+A sealed item is opened with a keyring. The keyring belongs to the run: every
+credential is tried on every sealed item, so there is no index to pair them.
+The plaintext reaches you through `on_plaintext`, and only there: it is called
+once for an item, after the item was decrypted and its plaintext matched the
+hashes of the record, and never for any other outcome. It may be a coroutine
+function; the run waits for it before it goes on, and when it raises, the run
+ends with that error.
+
+```python
+from pathlib import Path
+from cardanowall import verify_tx, VerifyTxInput
+from cardanowall.verifier import DecryptionRecipient  # or DecryptionPassphrase
+
+def keep(item_index: int, plaintext: bytes) -> None:
+    Path(f"item-{item_index}.bin").write_bytes(plaintext)
+
+report = await verify_tx(
+    VerifyTxInput(
+        tx_hash="<tx hash>",
+        decryption=[DecryptionRecipient(recipient_secret_key=my_secret_key)],
+        on_plaintext=keep,
+    )
+)
+# report.items[0].decryption is DecryptionOutcome(decrypted=True, plaintext_hash_ok=True)
+```
+
+By then the transaction is bound to its hash and deep enough, the record is
+well formed, and the plaintext has the hashes the record names. The verdict is
+not in yet: a signature may not hold, and a later item may still fail. Where
+you rely on more than the content of that one item, keep the plaintext apart
+until the report says `valid`. The report never carries plaintext. Ciphertext
+you already hold goes in as `ciphertext_bytes={item_index: data}`, a leaves
+list as `merkle_leaves={merkle_index: data}`; supplied bytes are used instead
+of the URIs.
+
+#### Limits, stopping a run, following it
+
+```python
+from cardanowall import VerifyLimits
+
+report = await verify_tx(
+    VerifyTxInput(
+        tx_hash=tx_hash,
+        limits=VerifyLimits(
+            max_fetch_bytes=8 * 1024**3, max_total_fetch_bytes=None, run_timeout_ms=None
+        ),
+        on_progress=lambda p: print(
+            f"{p.claim}[{p.index}] {p.received}/{p.total or '?'} from {p.gateway}"
+        ),
+    )
+)
+```
+
+| Limit                   | Default               | What it bounds                                       |
+| ----------------------- | --------------------- | ---------------------------------------------------- |
+| `connect_timeout_ms`    | 10 000                | reaching the server (see below)                      |
+| `idle_timeout_ms`       | 30 000                | the longest silence inside one call                  |
+| `explorer_timeout_ms`   | 30 000                | one whole call to an explorer                        |
+| `run_timeout_ms`        | 600 000               | the whole run; `None` for no limit                   |
+| `max_fetch_bytes`       | 64 MiB                | one fetch                                            |
+| `max_total_fetch_bytes` | 8 x `max_fetch_bytes` | all content bytes of the run; `None` for no limit    |
+| `max_fetch_attempts`    | 256                   | all content requests of the run; `None` for no limit |
+
+A transport does not say when a connection stands, so the first two limits
+bound the wait for the headers of an answer together, 40 seconds by default. A
+server that stays silent longer has run into `connect_timeout_ms`.
+
+A download has no time limit of its own: one that is slow and steady succeeds.
+The content of an item without `enc` is hashed while it arrives and is never
+held, so `max_fetch_bytes` can be raised to any size for it without a cost in
+memory. A Merkle leaves list and the ciphertext of a sealed item are held in
+memory whole, each up to `max_fetch_bytes`.
+
+An answer that announces more than `max_fetch_bytes` is not read, and one that
+turns out to have more is cut there. Neither ends the claim: the next
+gateway and the next URI are asked. When nothing else settles the claim, that
+fetch is reported at its URI as `CONTENT_FETCH_LIMIT_EXCEEDED`. A limit of
+the whole run ends that claim and every later one with the same code.
+
+A run is stopped by cancelling the task that runs it (`task.cancel()`, an
+`asyncio.timeout` around the call, a task group that stops its tasks). It then
+ends with `asyncio.CancelledError` and never with a report, every request in
+flight is closed, no further one is made, and no thread or task of the run is
+left behind. The one thing a cancel waits for is a step of a decryption that is
+being computed at that moment, the longest of them the derivation of a key from
+a passphrase: it runs in a thread and cannot be interrupted, so the run ends
+when that step does.
+
+`on_progress` is called after each piece of a content body (never for an
+explorer, a redirect or supplied bytes); `received` starts again when another
+source is read, and `total` is there when the source announced a size. A
+callback that raises ends the run with that error. Neither changes anything in
+the report.
+
+### Download the content a record points to
+
+`verify_tx` checks content and keeps none of it. `download_content` is for when
+you want the bytes. It asks the `uris` of a claim at the same gateways and under
+the same deny list, limits and audit trail as the verifier, writes what arrives
+into a target of yours, and checks it against the `hashes` of the record while
+it arrives. A connection that drops is continued where it stopped. A gateway
+that serves other bytes is passed over, and so is one that keeps breaking off
+after a few bytes: three requests in a row that each bring less than 64 KiB, or
+a request that the gateways still to be asked would have to pay for out of
+`limits.max_fetch_attempts`.
+
+```python
+from cardanowall import VerifyLimits, VerifyTxInput, download_content, verify_tx
+
+
+class FileTarget:
+    """A file as the target of a download."""
+
+    def __init__(self, path: str, mode: str = "w+b") -> None:
+        self._file = open(path, mode, buffering=0)
+
+    def write(self, piece: bytes, position: int) -> None:
+        self._file.seek(position)
+        # A write may take a part of the piece: the rest is given again.
+        rest = memoryview(piece)
+        while len(rest) > 0:
+            rest = rest[self._file.write(rest) :]
+
+    def truncate(self, length: int) -> None:
+        self._file.truncate(length)
+
+    def read(self, position: int, length: int) -> bytes:
+        self._file.seek(position)
+        return self._file.read(length)
+
+    def close(self) -> None:
+        self._file.close()
+
+
+report = await verify_tx(VerifyTxInput(tx_hash="<tx hash>", fetch_content=False))
+items = report.record.get("items", []) if report.record is not None else []
+if report.verdict != "valid" or len(items) == 0:
+    raise SystemExit("nothing to download")
+item = items[0]
+
+target = FileTarget("content.bin")
+try:
+    result = await download_content(
+        uris=item.get("uris", []),
+        hashes=item["hashes"],
+        target=target,
+        limits=VerifyLimits(
+            max_fetch_bytes=8 * 1024**3, max_total_fetch_bytes=None, run_timeout_ms=None
+        ),
+        on_progress=lambda p: print(f"{p.received}/{p.total or '?'} from {p.gateway}"),
+    )
+finally:
+    target.close()
+
+print(result.outcome, result.received)
+```
+
+The result is a value for everything you have to decide on:
+
+| `outcome`         | What it says                                                                                                                                                                                                    | The target holds           |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `complete`        | The expected content arrived. `uri` and `gateway` name the source of its last byte.                                                                                                                             | the content                |
+| `record_mismatch` | `uri` is an address that names its bytes (an `ipfs://` URI with a raw CID), a gateway delivered exactly those, and they do not have the `hashes` you passed. The record contradicts itself. Never with a judge. | nothing                    |
+| `unavailable`     | No source delivered the content.                                                                                                                                                                                | the first `received` bytes |
+| `limit`           | `limit` names it. `max_fetch_bytes`: no source delivered the content and at least one had more bytes than are accepted. `run_timeout_ms`, `max_total_fetch_bytes`, `max_fetch_attempts`: the call ended.        | the first `received` bytes |
+
+Every `DownloadResult` also carries `failures`, one `DownloadFailure` (`uri`,
+`gateway`, `reason`, `host`, `message`) for each source that did not deliver
+(`declined`: the URI is not fetched at all; `denied`: the gateway is on the deny
+list, `host` names it; `unreachable`; `refused`: complete content that is not
+the expected one; `too_large`), and the `audit_trail` of the call. After
+anything but `complete`, a later call with the same target and
+`resume_from=result.received` goes on from there (open the file above with
+`"r+b"` for it). The bytes of the earlier call are read back and hashed with the
+rest, so nothing is taken on trust, and when they turn out to be wrong
+everything is fetched again.
+
+What is your own to fix is raised instead: `VerifierInputError` for an argument
+that cannot be used, and the error of the target, of the judge or of
+`on_progress` as it was raised. A call whose task is cancelled ends with
+`asyncio.CancelledError`. `limits.max_fetch_bytes` is the largest content that
+is accepted, however many requests it arrives in. The content is never held in
+memory.
+
+A target is three methods: `write(piece, position)` (stores the whole piece or
+raises; pieces come in order, `position` is always the size so far),
+`truncate(length)` and `read(position, length)` (at least one byte, at most
+`length`; asked only for the bytes `resume_from` names and for a judge). Each
+may be plain or `async`. A plain method is taken to block, as the file methods
+above do, and is called on a thread the download keeps for its target, so the
+event loop goes on meanwhile: one call at a time, in order, and none after the
+download has ended, also when it was cancelled. An `async` method is awaited on
+the event loop. In memory, for content that is small enough to hold:
+
+```python
+class MemoryTarget:
+    def __init__(self) -> None:
+        self.held = bytearray()
+
+    def write(self, piece: bytes, position: int) -> None:
+        self.held[position : position + len(piece)] = piece
+
+    def truncate(self, length: int) -> None:
+        del self.held[length:]
+
+    def read(self, position: int, length: int) -> bytes:
+        return bytes(self.held[position : position + length])
+```
+
+The ciphertext of a sealed item has no hash in the record. For it, pass a judge
+in place of the hashes. It is called with each complete content a source
+delivered, read back from the target as an async iterator of pieces, until it
+accepts one, and answers with a `bool` or, as an `async` function does, with an
+awaitable of one:
+
+```python
+from cardanowall.fetch import collect_body
+
+
+async def is_the_ciphertext(content, length: int) -> bool:
+    # True: this is the ciphertext. False: other bytes, ask the next source.
+    # Raise when you cannot tell, for instance for want of the right key:
+    # the call ends with your error and the target keeps the content.
+    return opens_with_my_key(await collect_body(content), length)
+
+
+sealed = await download_content(
+    uris=item.get("uris", []), target=MemoryTarget(), judge=is_the_ciphertext
+)
+```
+
+### Inclusion certificates
+
+An inclusion certificate is a JSON file that proves that a content hash is a
+leaf of a Merkle tree whose root a Label 309 record committed on chain. Checking
+one takes two steps, and they answer different questions.
+
+```python
+import json
+from datetime import UTC, datetime
+
+from cardanowall import certificate
+
+file = json.loads(text)
+
+# 1. The file alone: is it a certificate, and does every proof fold to the
+#    root it names?
+math = certificate.verify_inclusion_certificate(file)
+# math.ok, math.items (index, leaf, verified, reason), math.anchor_claim,
+# math.rejection
+
+# 2. The chain: does the transaction the file names carry that root, for a
+#    tree of that size, in a block of that time, on that network?
+confirmation = await certificate.confirm_inclusion_certificate(
+    file, cardano_network="mainnet"
+)
+# confirmation.state ("confirmed" | "unconfirmed" | "rejected"), .reason, .math,
+# .chain, .audit_trail
+if confirmation.state == "confirmed" and confirmation.chain is not None:
+    print(
+        datetime.fromtimestamp(confirmation.chain.block_time, tz=UTC),
+        confirmation.chain.confirmation_depth,
+    )
+```
+
+`verify_inclusion_certificate` takes any JSON value, makes no network call and
+raises for nothing a file can contain: a value that is not a certificate comes
+back with `rejection` (its `reason` and the `path` of the member).
+`read_inclusion_certificate` alone gives the certificate or that rejection.
+Every item is recomputed. `ok` speaks about the arithmetic alone. Whatever the
+file says about itself is the word of whoever produced it: the `verified` of an
+item, and `anchor_claim` with its transaction, its block time and its
+`explorer_urls`. Show these as claims, never as facts, and do not send anyone to
+the links of the file to confirm it.
+
+`confirm_inclusion_certificate` reads the transaction from explorers you choose,
+with the options of `verify_tx` (`cardano_network`, `cardano_gateway_chain`,
+`blockfrost_project_id`, `min_explorers`, `confirmation_depth_threshold`,
+`deny_hosts`, `limits`, `fetch_outbound`), and is stopped like it, by cancelling
+its task. It binds the bytes of the transaction to its hash, validates the
+record it carries and looks for the commitment by root and algorithm.
+
+| `state`       | What it says                                                 | `reason`                                                                                                                                         |
+| ------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `confirmed`   | The math holds and the chain carries what the file names.    | none                                                                                                                                             |
+| `rejected`    | The file is wrong: its math fails, or the chain contradicts. | none (see `math`), `NETWORK_MISMATCH`, `METADATA_NOT_FOUND`, `RECORD_INVALID`, `ROOT_NOT_IN_RECORD`, `TREE_SIZE_MISMATCH`, `BLOCK_TIME_MISMATCH` |
+| `unconfirmed` | This run could not establish it. Another run may.            | `TX_NOT_FOUND`, `PROVIDER_UNAVAILABLE`, `TX_INTEGRITY_MISMATCH`, `INSUFFICIENT_CONFIRMATIONS`                                                    |
+
+A file whose math fails is rejected without a network call. The time to show is
+`chain.block_time`: it is read from the chain in this run, like
+`chain.block_slot`, `chain.confirmation_depth` and `chain.sources` (what each
+explorer said). `chain` is there once the commitment was found in the record.
+
+A producer makes the file with
+`certificate.build_inclusion_certificate(anchor=..., merkle=..., leaves=..., targets=...)`,
+which refuses an empty list of targets and a root the leaves do not hash to. A
+target with an `index` names one of several equal leaves.
+`certificate.encode_cose_inclusion_proof(item, merkle, anchor)` gives the CBOR
+proof of one item; it recomputes the item first and refuses one that does not
+fold to the root.
+
+### The conformance command
+
+The package installs `cardanowall-sdk-conformance`, the verifier as a program:
+one transaction in, the report as JSON on standard output, the verdict as the
+exit code.
+
+```sh
+cardanowall-sdk-conformance <tx-hash> [--gateway <koios-url>]... [--threshold <blocks>]
+# or:
+python -m cardanowall.conformance <tx-hash>
+```
+
+| Exit code | Meaning                                                                                  |
+| --------- | ---------------------------------------------------------------------------------------- |
+| 0         | `valid`                                                                                  |
+| 1         | `failed`                                                                                 |
+| 2         | `unverifiable`                                                                           |
+| 3         | `pending`                                                                                |
+| 4         | the command itself failed: arguments it cannot use, or a run that ended without a report |
+
+`--version` prints the version of the package.
 
 ### Validate raw record bytes — pure, no I/O
 
@@ -90,7 +470,7 @@ async def main() -> None:
         api_key="<opaque-bearer>",
     ) as client:
         quote = await client.poe.quote(
-            record_bytes=200, recipient_count=0, file_bytes_total=0,
+            record_bytes=200, recipient_count=0, file_sizes=[],
         )
         out = await client.poe.publish_content(
             content="hello world",            # also accepts bytes
@@ -116,7 +496,15 @@ take **no** `quote_id`: `publish_merkle`, and the sealed flow's `submit_sealed`
 / `publish_sealed`. They quote, enforce an optional `max_usd_micros` cap, and
 refresh the price lock if a slow upload outlived it. `quote_prepared_seal`
 returns a price preview a caller may hand to `submit_sealed` via its `quote`
-argument; a stale preview is silently re-quoted.
+argument. A preview is a price the user has seen, so unless `max_usd_micros` is
+given its amount is also the cap: an expired preview is re-quoted, and if the
+new price is higher the submit fails with `MaxUsdExceededError` before anything
+is uploaded. Storage is charged when the bytes are stored; the publish charges
+the rest. So the cap is checked against the quote before anything is stored,
+and then before each further upload and before the publish, against what storage
+was charged so far, plus a forecast for the files still to be stored, plus what
+the publish will charge. One upload can still cost more than was quoted for it,
+because the gateway names its charge afterwards; nothing further is spent then.
 
 ### Publish a sealed PoE — encrypted to one or more recipients
 
@@ -152,20 +540,61 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+If it fails, the `SubmitSealedError` carries the `prepared` seal the call made
+and everything already stored, and the retry is the same call with that error
+added: `publish_sealed(items=..., recipients=..., retry=err)`. It never
+encrypts, stores or publishes twice. Nothing is persisted before the call, so a
+flow that must survive a crash uses the two phases below. So does a caller that
+may cancel the task (a timeout around the call, a task group that stops its
+tasks): a cancelled call raises `asyncio.CancelledError`, which carries nothing,
+while `submit_sealed` hands each receipt to `on_uploaded` before anything else
+is awaited.
+
 ### Two-phase sealed publish with crash-safe resume
 
 For flows that must survive a crash (CI jobs, multi-GB ciphertexts), split the
 sealing from the network round-trips. `seal_prepare` is pure and offline: it
 hashes and encrypts every item and returns a `PreparedSeal` that serializes to
 the portable `prepared_seal_json_v1` artifact (`to_json()` / `from_json()`, the
-latter re-verifying its fingerprint). Persist that artifact, then `submit_sealed`
-quotes, uploads, and publishes. If `submit_sealed` fails **after** a paid
-upload, the `SubmitSealedError` carries validated `UploadReceipt`s — persist
-them and pass them back as `uploaded` on the retry, and the already-uploaded
-ciphertexts are never paid for twice.
+latter re-verifying its fingerprint and holding the seal to the limits a fresh
+one keeps: at most 1024 slots and 65,536 bytes of envelope, and Argon2id
+parameters within the reference ceiling). Persist that artifact, then `submit_sealed`
+quotes, uploads, and publishes. If it fails, the `SubmitSealedError` holds
+everything a retry needs: `prepared` (the seal itself), `uploads` (an
+`UploadReceipt` for every ciphertext already stored), `upload_session` (a
+chunked upload that stopped part-way, if there is one) and `record_bytes` (the
+encoded record, once it was assembled). Repeat the call with the last three
+added (as `uploaded`, `upload_session` and `record_bytes`): nothing that is
+already stored is uploaded or paid for twice, and a record that was already
+assembled is published as it is. To lose nothing even if the process is killed
+or the task is cancelled, pass `on_uploaded`: it is called with each receipt
+the moment that upload is final, before the next upload or the publish starts.
+A large ciphertext travels in chunks, and `on_upload_session` is called with its
+session before the first one: passed back as `upload_session`, it continues the
+upload from the chunks the gateway holds.
+
+Always pass all three. When it is not known whether a publish went through,
+`record_bytes` is what keeps the retry from paying twice: the gateway
+recognises a record it already has, and a record assembled again may have other
+bytes, because a signer need not sign the same way twice. Without
+`record_bytes` the retry runs with the same `signer`, `supersedes` and price
+cap as the first call.
+
+A killed process leaves no error to read `record_bytes` from. The next run then
+assembles the record again, which gives the same bytes as long as the signer
+gives the same signature. If yours does not (a remote signer may randomise),
+let it store each signature before it returns it, and return the stored one
+when it is asked to sign the same bytes again.
+
+Requests that can be repeated safely (chunk uploads, status reads, completing a
+chunked upload) are retried up to four times on a network error, a timeout, or
+HTTP 408, 429 and 5xx. A quote, a publish and the creation of an upload session
+are sent once. HTTP 401, 402 and 403 are raised at once and leave a chunked
+upload in place, so after a top-up the same call continues it.
 
 ```python
 import asyncio
+import functools
 from cardanowall import Label309Client, derive_keys_from_seed
 from cardanowall.client import PreparedSeal, SubmitSealedError, seal_prepare
 
@@ -183,14 +612,20 @@ async def main() -> None:
         api_key="<opaque-bearer>",
     ) as client:
         # Phase 2 — online: quote → upload each ciphertext → publish.
+        submit = functools.partial(
+            client.poe.submit_sealed,
+            prepared=prepared,
+            max_usd_micros=1_000_000,  # refuse to spend more than $1
+        )
         try:
-            submission = await client.poe.submit_sealed(prepared=prepared, max_usd_micros=1_000_000)
+            submission = await submit()
         except SubmitSealedError as err:
-            # Resume: in a real flow you persist err.uploads (and the artifact)
-            # across process runs, then replay with the receipts — storage is
-            # charged only once.
-            submission = await client.poe.submit_sealed(
-                prepared=prepared, max_usd_micros=1_000_000, uploaded=err.uploads
+            # The same call plus what the error holds. Now, or in a later run
+            # that restored the three from disk.
+            submission = await submit(
+                uploaded=err.uploads,
+                upload_session=err.upload_session,
+                record_bytes=err.record_bytes,
             )
         print(submission.response["id"], submission.uris)
 
@@ -203,9 +638,15 @@ To deliver to someone who has no Label 309 identity, seal to a **shared
 passphrase** instead of recipient keys: anyone who knows it can open the record,
 with no delivery address involved. The passphrase surface mirrors the recipient
 one — the pure `passphrase_seal_prepare(...)` feeding `submit_passphrase_sealed(...)`
-(with `quote_prepared_passphrase_seal(...)` for a preview and `UploadReceipt`
-resume), and `publish_passphrase_sealed(...)` as the one-shot wrapper. Read the
-passphrase from the environment or a prompt, never a source-embedded literal:
+(with `quote_prepared_passphrase_seal(...)` for a preview, and the same
+receipts, upload session and record bytes on failure), and
+`publish_passphrase_sealed(...)` as the one-shot wrapper with the same `retry`.
+A `PreparedPassphraseSeal` serializes to the portable
+`prepared_passphrase_seal_json_v1` artifact (`to_json()` / `from_json()`), which
+holds the ciphertext and the public parts of the envelope, never the
+passphrase, so another process can finish the publish without knowing it. Read
+the passphrase from the environment or a prompt, never a source-embedded
+literal:
 
 ```python
 import asyncio
@@ -229,7 +670,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-A recipient opens it by passing the passphrase to `verify_tx` — a
+A recipient opens it by passing the passphrase to `verify_tx`: a
 `DecryptionPassphrase` credential joins the same keyring as any recipient key
 and is tried against every sealed item.
 
@@ -237,26 +678,98 @@ and is tried against every sealed item.
 
 ### Verifier (`cardanowall.verifier`, top-level re-exports)
 
-The three verifier roles, all reachable through `verify_tx`:
+- `verify_tx(VerifyTxInput(...))` / `verify_resolved(VerifyResolvedInput(...))`:
+  the full pipeline. Both return a `VerifyReport`, raise `VerifierInputError`
+  for an argument they cannot work with, and end with `asyncio.CancelledError`
+  when their task is cancelled.
+- `download_content(uris=..., target=..., hashes=... or judge=...)`: the bytes
+  of a claim into a target of yours. It returns a `DownloadResult` (`complete`,
+  `record_mismatch`, `unavailable`, `limit`). Types: `DownloadTarget`,
+  `DownloadJudge`, `DownloadProgress`, `DownloadFailure`.
+- `resolve_cardano_tx(...)`: steps 1 and 2 alone, the transaction from the
+  explorers, bound to its hash, with its chain facts (`ResolvedTx`), or a
+  `ResolveFailure` with its code.
+- `verify_record_signatures`, `bind_transaction_bytes`,
+  `verify_ipfs_cid_binding`, `parse_cid`, `decode_tx_witnesses`,
+  `decode_tx_summary`: single stages.
+- `detect_conformance_profile`, `profile_at_least`, `out_of_profile_issues`: the
+  four conformance profiles (`core`, `signed`, `sealed`, `recipient-sealed`).
+- `CONFIRMATION_DEPTH_THRESHOLD_DEFAULT` (15), `ARWEAVE_GATEWAY_DEFAULTS`,
+  `EXIT_CODE_FOR_VERDICT`, `verify_report_to_dict` (the report as plain JSON
+  values).
+- Types: `VerifyTxInput`, `VerifyResolvedInput`, `VerifyReport`, `VerifyLimits`,
+  `VerifyProgress`, `OnPlaintext`, `OnProgress`, `DecryptionRecipient`,
+  `DecryptionPassphrase`.
 
-- **Structural validator** — `validate_poe_record(bytes)`: pure, no I/O, no
-  crypto. Returns `ValidateOk | ValidateFail`.
-- **Public verifier** — `verify_tx(VerifyTxInput(...))`: fetches metadata, runs
-  structural validation, verifies record signatures, recomputes Merkle roots.
-- **Recipient verifier** — `verify_tx` with a decryption input (an X25519 / X-Wing
-  secret): additionally decrypts a sealed PoE and recomputes plaintext hashes.
+The three verifier roles:
 
-Outbound HTTP is funnelled through a single `FetchOutbound` so a caller can
-inject a custom transport (`default_fetch_outbound` is the built-in); a
-deny-host floor (`DENY_HOSTS_DEFAULT`) blocks single-implementer domains
-(including `cardanowall.com`) to prove service-independence. `fetch_item_ciphertext`
-fetches sealed-PoE ciphertext bounded by `DEFAULT_OUTBOUND_MAX_BYTES`.
-`detect_conformance_profile` reports a record's conformance profile.
+- **Structural validator**: `validate_poe_record(data)`, a pure function over
+  the CBOR bytes. No I/O, no signatures, no decryption. Returns
+  `ValidateOk | ValidateFail`.
+- **Public verifier**: `verify_tx` without a keyring, or under a profile below
+  `recipient-sealed`. It fetches the metadata, runs the structural validator,
+  verifies record signatures and checks the content of items that are not
+  sealed. It does not decrypt.
+- **Recipient verifier**: `verify_tx` under the profile `recipient-sealed` (the
+  default) with a `decryption` keyring: the public verifier, and it opens sealed
+  items, checks their plaintext against the hashes of the record and hands it
+  to `on_plaintext`.
+
+### Certificates (`cardanowall.certificate`)
+
+- `verify_inclusion_certificate(value)`: the math of the file itself, no
+  network. `confirm_inclusion_certificate(value, ...)`: the math and then the
+  anchor on chain.
+- `read_inclusion_certificate`, `build_inclusion_certificate`,
+  `encode_cose_inclusion_proof`, `encode_ietf_inclusion_proof`, and the
+  constants a certificate carries verbatim.
+- Types: `InclusionCertificateV1`, `InclusionCertificateVerifyResult`,
+  `InclusionCertificateItemVerdict`, `InclusionCertificateRejection`,
+  `InclusionCertificateConfirmResult`, `InclusionCertificateChain`,
+  `CertificateAnchor`, `CertificateMerkle`, `CertificateTarget`.
+
+### Network layer (`cardanowall.fetch`)
+
+- `wrap_fetch_outbound(transport, audit_trail, deny_hosts=..., limits=...)`
+  gives the egress of a run. It refuses a denied host before anything is sent,
+  follows the redirects of an Arweave gateway (https only, to the host the
+  fetch started from or a subdomain of it, at most `MAX_REDIRECT_HOPS`), reads
+  the body, counts it, stops at the byte ceiling and at the time limits, closes
+  what it does not read to the end, and writes one `HttpCallRecord` (`url`,
+  `method`, `status`, `bytes`, `duration_ms`, `purpose`) for every call, the
+  failed ones included.
+- A transport (`FetchOutbound`) makes exactly one request and follows no
+  redirect: `async (url, FetchOutboundOptions) -> FetchOutboundResult`, whose
+  `body` is an async iterator of `bytes` or, for a transport of your own, one
+  `bytes`. `default_fetch_outbound` does this with `httpx`; it contacts a host
+  of this machine directly, whatever proxy the environment names. Pass your own
+  as `fetch_outbound` to decide how the run reaches the network; it needs no
+  limits and no counting of its own.
+- `collect_body(body)` gives a whole body in memory, `body_of_bytes(data)` a
+  body from bytes.
+- Errors, told apart by `code`: `DenyHostError`, `BodyTooLargeError`,
+  `OutboundTimeoutError`, `RunLimitError`, `RedirectRefusedError`,
+  `OutboundFailedError`, `UnsupportedTargetError`.
+- `DENY_HOSTS_DEFAULT`, `matches_deny_list`, `canonical_host`: the deny list is
+  a filter on names and IP literals. It does not resolve names, so it is no
+  protection against a name that points at an internal address.
 
 ### Gateway-agnostic client (`cardanowall.client`)
 
-`Label309Client(base_url=..., api_key=..., http_client=...)` exposes four
-namespaces:
+`Label309Client(base_url=..., api_key=..., http_client=..., timeouts=...)`
+exposes three namespaces. Every request has a time limit that the client keeps
+itself, so it also holds with a caller-supplied `http_client`: 60 seconds for
+an ordinary request, longer for requests that carry or store file bytes.
+`timeouts=ClientTimeouts(request_seconds=..., upload_seconds=...)` changes the
+two base limits; a request that runs out of time raises `RequestTimeoutError`.
+`poe.wait(...)` gives up after 30 minutes unless told otherwise.
+
+Without an `http_client` of your own, a proxy the environment names
+(`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, less the hosts in `NO_PROXY`) is used
+for every host except this machine: a request to `localhost`, to an address in
+127.0.0.0/8 or to `::1` is always sent directly, so a gateway on the same
+machine is never reached through a proxy. An `http_client` you pass in is used
+as it is.
 
 - `client.poe` — `quote(...)`, `publish_content(...)` (with `hash_algs`
   co-hashing + optional `uris`), `publish_merkle(...)` (one-call high-level
@@ -269,23 +782,53 @@ namespaces:
   low-level `uploads(...)`, `publish(...)`, `publish_batch(...)` wire-shape
   methods. A `PreparedSeal` serializes to the portable `prepared_seal_json_v1`
   artifact (`to_json()` / `from_json()`), so a failed publish retries from
-  persisted material and `UploadReceipt`s without ever re-encrypting.
-- `client.records` — `get(tx_hash)` to read a record by transaction hash.
-- `client.inbox` — sealed-PoE discovery for a recipient.
+  persisted material without ever re-encrypting. `SubmitSealedError` carries
+  the `prepared` seal, the `UploadReceipt`s, an unfinished `upload_session` and
+  the `record_bytes`.
+- `price_after_storing(uploaded_under=..., to_consume=..., charges=...)` (from
+  `cardanowall.client`): the total price of a publish whose files you stored
+  yourself with `upload_resumable`. Storage is charged when the bytes arrive,
+  so compare this, not the total of a refreshed quote, with the price you
+  agreed to. `price_while_storing(quote=..., files=...)` gives that price
+  between two uploads: each file is a `FileToStore(bytes, charged_usd_micros)`,
+  and one that is not stored yet, or was stored before this publish, counts
+  with its share of the quoted storage.
+- `client.records` — `get(tx_hash)` to read a record by transaction hash,
+  `list(...)` to page through the feed and `count(...)` to count one
+  publisher's records. Both take the filters `signer`, `scheme`, `sealed`,
+  `from_block` / `to_block` and `from_time` / `to_time`. `sealed=True` means
+  "sealed records", not "addressed to you": the feed does not know recipients,
+  so a recipient lists sealed records and tries to open each one locally.
 - `client.account` — `balance()` and account-scoped reads.
 
 All client failures raise typed errors inheriting from `Label309HttpError`:
-`RateLimitedError`, `InsufficientFundsError`, `QuoteExpiredError`,
-`QuoteAlreadyConsumedError`, `QuoteNotFoundError`, `FxStaleError`,
+`RateLimitedError`, `InsufficientFundsError`, `AccountInArrearsError` (402, the
+account owes money and may publish nothing until a top-up clears the debt;
+carries the negative `balance_usd_micros` and `top_up_url`), `QuoteExpiredError`,
+`QuoteAlreadyConsumedError`, `QuoteNotFoundError`,
 `IdempotencyConflictError`, `UnauthenticatedError`, `InsufficientScopeError`,
 `RecordNotFoundError`, `MalformedCborError`, `InvalidBodyError`,
 `PartialUploadError`, and others. `InvalidClientConfigError` is raised eagerly if
-`base_url` is missing.
+`base_url` is missing. Two failures are not HTTP errors: `MalformedResponseError`
+(the gateway answered with a success status and a body that is not the expected
+shape; it carries the status and the endpoint) and `RequestTimeoutError`.
 
 ### Wire format (`cardanowall.poe_standard`)
 
-- `encode_poe_record(record)` / `encode_record_body_for_signing(record)` —
-  canonical-CBOR encoders.
+- `encode_poe_record(record)`: canonical CBOR for chain submission, validated
+  as a public verifier would validate it. It reads its own output back through
+  the structural validator and raises `InvalidRecordError` (its `issues` are
+  the validator's list) for a record a verifier would reject, so nothing
+  invalid leaves as bytes. A record that lists a critical extension in `crit`
+  is written only when the caller names that extension:
+  `encode_poe_record(record, supported_critical_extensions={...})`.
+- `encode_record_body_for_signing(record)`: the record body with `sigs`
+  removed, which record-level signatures cover, for a producer about to sign.
+  Checked the same way; signature entries are not judged, because `sigs` is
+  removed first.
+- `encode_signed_record_body(record)`: the same bytes without the check, for a
+  verifier that re-encodes a record it has already validated under its own
+  options.
 - `validate(bytes)` (re-exported as `validate_poe_record`) — the structural
   validator; `ValidateOk` / `ValidateFail` / `ValidationIssue` / `ErrorCode` /
   `SEVERITY`.
@@ -298,20 +841,142 @@ All client failures raise typed errors inheriting from `Label309HttpError`:
 - `cardanowall.merkle` — `merkle_sha2_256_root`,
   `merkle_sha2_256_inclusion_proof`, `merkle_sha2_256_verify_inclusion`,
   `encode_leaves_list` / `decode_leaves_list`.
-- Sealed PoE — `ecies_sealed_poe_wrap` / `ecies_sealed_poe_unwrap`.
-- Recipients — `encode_age_x25519_recipient`, `encode_age_xwing_recipient`,
-  `parse_age_recipient`.
+- Sealed PoE: `ecies_sealed_poe_wrap` / `ecies_sealed_poe_unwrap`, their
+  stream twins `ecies_sealed_poe_seal_stream` / `ecies_sealed_poe_unwrap_stream`,
+  and the passphrase pair `passphrase_sealed_poe_seal` /
+  `passphrase_sealed_poe_open` with its stream twins (see "Seal and open
+  directly" below).
+- Recipients: `encode_age_x25519_recipient`, `encode_age_xwing_recipient`,
+  `parse_age_recipient`. White space around a recipient string or an encoded
+  seed is ignored (exactly the Unicode White_Space set); a byte order mark is
+  refused.
 - Seed derivation — `derive_ed25519_keypair_from_seed`,
   `derive_x25519_keypair_from_seed`, `derive_mlkem768x25519_keypair_from_seed`.
 - Seed identity — `derive_keys_from_seed`, `recipients_from_seed`,
   `signer_from_seed`, `recipient_secret_keys_from_seed`,
   `decrypt_sealed_from_seed`.
-- Webhooks — `verify_webhook_signature`, `build_webhook_signature_header`,
-  `sign_webhook_payload`.
 - Stable identifiers — `encode_prefixed_id` / `decode_prefixed_id`,
   Crockford base32 codecs, and the ID prefix/pattern constants.
 
 See `src/cardanowall/__init__.py` for the exhaustive `__all__`.
+
+### Seal and open directly
+
+The client seals for you; these are the primitives underneath, for a caller
+that stores the ciphertext itself.
+
+```python
+import hashlib
+from cardanowall import (
+    derive_keys_from_seed,
+    ecies_sealed_poe_unwrap,
+    ecies_sealed_poe_wrap,
+)
+
+keys = derive_keys_from_seed(b"\x11" * 32)["mlkem768x25519"]
+plaintext = b"secret report"
+hashes = {"sha2-256": hashlib.sha256(plaintext).digest()}
+
+# The KEM is named on every seal. Prefer "mlkem768x25519" (hybrid post-quantum,
+# 1216-byte keys); "x25519" seals to classical 32-byte keys.
+sealed = ecies_sealed_poe_wrap(
+    plaintext=plaintext,
+    recipient_public_keys=[keys["public_key"]],
+    hashes=hashes,
+    kem="mlkem768x25519",
+)
+
+opened = ecies_sealed_poe_unwrap(
+    envelope=sealed.envelope,
+    ciphertext=sealed.ciphertext,
+    hashes=hashes,
+    recipient_secret_key=keys["secret_seed"],
+)
+if opened.matched:
+    ...  # opened.plaintext is the content the record names: it matched every digest in hashes
+else:
+    ...  # opened.reason: WRONG_RECIPIENT_KEY, TAMPERED_HEADER, TAMPERED_CIPHERTEXT
+    #      or CONTENT_HASH_MISMATCH; no plaintext is returned
+```
+
+Sealing and opening check the content against `hashes` themselves. Sealing
+refuses a plaintext that does not match the digests (`EciesSealedPoeError` with
+code `CONTENT_HASH_MISMATCH`) before anything is encrypted, and opening never
+hands back a plaintext other than the one the record names. A name in `hashes`
+that the registry does not know, or a digest of the wrong length, is refused on
+both sides before any key work. A recipient key that cannot be sealed to (wrong
+length, a small-order point, an ML-KEM key that fails the modulus check) raises
+`INVALID_RECIPIENT_KEY` with the `index` of the key.
+
+Sealing takes as many recipients as a reader accepts (1024 slots and 65536
+bytes of envelope, which is 695 classical or 55 hybrid recipients) and refuses
+more before anything is encrypted. A Cardano transaction carries less than
+that.
+
+A passphrase seal draws a 16-byte salt and uses Argon2id parameters between the
+registry floors and the reference ceiling `PASSPHRASE_ARGON2_CEILING` (2 GiB of
+memory, 16 passes, 8 lanes). Opening refuses a record that asks for more before
+Argon2id runs; `limits=PassphraseOpenLimits(...)` raises or lowers what one
+call is willing to spend.
+
+Content keys, nonces, salts and ephemeral secrets are always drawn fresh. The
+variants that take fixed ones, for reproducing published vectors, live in
+`cardanowall.testing` and are not for production code: the `..._deterministic`
+twins of the sealing functions, and `seal_prepare_with_rng` /
+`passphrase_seal_prepare_with_rng`, which run the client's prepare step on a
+byte source you supply. A seal made with them is predictable and never belongs
+in a published record. Fixing the randomness of an ML-KEM encapsulation there
+needs the `kyber-py` package, which is not installed with the SDK.
+
+#### Large content as a stream
+
+`ecies_sealed_poe_seal_stream` / `ecies_sealed_poe_unwrap_stream` (and
+`passphrase_sealed_poe_seal_stream` / `passphrase_sealed_poe_open_stream`)
+process content chunk by chunk without holding it in memory. The source is any
+iterable of `bytes`, in reads of any size.
+
+```python
+import os
+from cardanowall import SealedStreamError, ecies_sealed_poe_unwrap_stream
+
+plaintext = ecies_sealed_poe_unwrap_stream(
+    envelope=envelope,
+    ciphertext=ciphertext_chunks,   # any iterable of bytes
+    hashes=hashes,
+    recipient_secret_key=secret_key,
+)
+try:
+    with open(temporary_path, "wb") as out:
+        for chunk in plaintext:
+            out.write(chunk)
+except SealedStreamError as error:
+    os.remove(temporary_path)
+    raise  # error.reason: the same four reasons as the buffered opener
+except BaseException:
+    os.remove(temporary_path)
+    raise
+os.replace(temporary_path, final_path)
+```
+
+Plaintext handed out by a stream opener is tentative until the iteration has
+ended. The iteration ends normally only when every chunk authenticated, the
+last one was marked last, and the whole plaintext matched `hashes`; in every
+other case it raises: a `SealedStreamError` naming the reason, or the source's
+own error when reading the ciphertext failed. There is no separate outcome to
+read. So write the chunks to a private temporary file and rename it into place
+only after the iteration finished without an error, and delete it otherwise. A
+mistake in the call or in the envelope raises its typed `EciesSealedPoeError`
+from the call itself, before anything is read.
+
+On the sealing side the call returns `(envelope, ciphertext)` and the last
+sealed chunk is held back until the whole input has been hashed: a ciphertext
+stream that ended without an error is complete and matches `hashes`, and one
+that raised has no end and no reader accepts it.
+
+A stream (`SealedPoeStream`) is stopped by not asking for its next chunk, and
+given up with `close()`, which closes the source it was reading, whether or not
+a chunk was ever asked for. Every ending above closes the source too. A stream
+that is only dropped is not closed, so call `close()` when you stop early.
 
 ### Raw-seed identity, end to end
 
@@ -334,17 +999,30 @@ signer = signer_from_seed(seed)               # a path-1 Signer for client.poe.p
 
 ### Off-host signing
 
-If you build the canonical-CBOR record yourself and sign on a separate host
-(KMS, HSM, an air-gapped machine), `build_to_sign(record)` produces the exact
-bytes to sign; the SDK never needs the private key.
+If you build the record yourself and sign on a separate host (KMS, HSM, an
+air-gapped machine), `prepare_sig_structure` gives the exact bytes for the
+Ed25519 signer, and `assemble_cose_sign1` turns its signature into an entry of
+`sigs`. The SDK never needs the private key.
 
 ```python
-from cardanowall import build_to_sign
+from cardanowall.client import assemble_cose_sign1, prepare_sig_structure
 from cardanowall.poe_standard import PoeRecord
 
 record: PoeRecord = {"v": 1, "items": [{"hashes": {"sha2-256": digest}}]}
-to_sign = build_to_sign(record)   # hand these bytes to your external signer
+sig_structure, _ = prepare_sig_structure(record=record, signer_pubkey=public_key)
+signature = my_hsm.sign(sig_structure)   # Ed25519 over these bytes as they are
+_, sig_entry = assemble_cose_sign1(
+    record=record, signer_pubkey=public_key, signature=signature
+)
+record["sigs"] = [sig_entry]
 ```
+
+The pair `prepare_sig_structure_hashed` / `assemble_cose_sign1_hashed` does the
+same in the CIP-8 hashed mode, for a hardware signer that cannot take the whole
+record. `build_to_sign(record)` is the payload inside the structure and not what
+the signer signs. All of them refuse a record the structural validator rejects
+(`InvalidRecordError`); a record that lists a critical extension in `crit` is
+signed only when `supported_critical_extensions` names it.
 
 ## Cross-implementation parity
 
@@ -363,23 +1041,13 @@ across all three languages. This guarantees that:
 
 ## Standard and service independence
 
-The verifier proves a PoE from three inputs only: the **transaction metadata**,
-optionally the **content bytes**, and a **public blockchain explorer**. No issuer
-server is required at any step. The default deny-host list explicitly blocks
-single-implementer domains during verification, and the conformance suite runs
-with that list active — so a record is provably verifiable without the gateway
-that published it.
-
-A bundled conformance runner verifies a transaction from the command line:
-
-```sh
-cardanowall-sdk-conformance <tx-hash>
-# or:
-python -m cardanowall.conformance <tx-hash>
-```
-
-Exit codes: `0` valid, `1` failed (integrity), `2` failed (network), `3` pending,
-`4` CLI input error.
+A Label 309 proof verifies from three inputs only: the **transaction metadata**,
+optionally the **content bytes**, and a **public blockchain explorer**. No
+issuer server sits in the trust path. `verify_tx` contacts only the explorers
+and gateways of the run, sends every request through one egress (every call is
+a row of `VerifyReport.audit_trail`), and refuses the hosts of `deny_hosts`. So
+the standalone verifier can be pointed at any infrastructure and its verdict
+does not rest on the service that published the record.
 
 ## Relation to the other packages
 

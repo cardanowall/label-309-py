@@ -19,7 +19,7 @@ from typing import Any, cast
 import pytest
 
 from cardanowall.poe_standard import PoeRecord
-from cardanowall.verifier import verify_record_signatures
+from cardanowall.verifier import IssueSink, verify_record_signatures
 
 from ._normalized_verdict import NormalizedSigVerdict, to_normalized_sig_verdict
 
@@ -77,7 +77,7 @@ def test_wallet_cose_verifies(fixture_id: str, filename: str) -> None:
         cast(str, fixture["cose_sign1_bytes_hex"]),
         cast(str, fixture["cose_key_bytes_hex"]),
     )
-    results = verify_record_signatures(record)
+    results = verify_record_signatures(record=record, cardano_network="mainnet", issues=IssueSink())
     assert len(results) == 1, fixture_id
     actual: NormalizedSigVerdict = to_normalized_sig_verdict(results[0])
     expected = cast(dict[str, Any], fixture["expected_normalized_verdict"])

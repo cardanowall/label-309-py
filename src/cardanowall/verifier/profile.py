@@ -1,24 +1,21 @@
+"""Conformance profiles.
+
+The profiles form a chain, ``core``, ``signed``, ``sealed``,
+``recipient-sealed``: each reads everything the one before it reads, plus its
+own surface. A verifier of a lower profile that meets a field of a higher one
+reports ``OUT_OF_PROFILE_SKIPPED`` (info) for it and goes on. It is not
+``SCHEMA_UNKNOWN_FIELD``, which is for fields outside the record format, so a
+viewer that implements ``core`` alone can still show every conformant record.
+"""
+
 from __future__ import annotations
 
-from typing import Final, Literal
+from typing import Literal
 
-from cardanowall.poe_standard import PoeRecord
+from cardanowall.poe_standard import PoeRecord, ValidationIssue
 
-from .types import Profile, VerifierIssue
-
-# Strict-superset profile order. `core` is the narrowest (hash-only).
-# Each higher profile MUST read everything every lower profile reads plus
-# its dedicated fields. A lower-profile verifier reading a higher-profile
-# field MUST emit `OUT_OF_PROFILE_SKIPPED` (info severity) — NOT
-# `SCHEMA_UNKNOWN_FIELD`, which is reserved for fields outside the v1 CDDL.
-_PROFILE_ORDER: Final[tuple[Profile, ...]] = (
-    "core",
-    "signed",
-    "sealed",
-    "recipient-sealed",
-)
-
-_PROFILE_RANK: Final[dict[Profile, int]] = {p: i for i, p in enumerate(_PROFILE_ORDER)}
+from .issues import issue_of
+from .types import PROFILE_RANK, Profile
 
 
 def profile_at_least(actual: Profile, required: Profile) -> bool:
@@ -28,10 +25,10 @@ def profile_at_least(actual: Profile, required: Profile) -> bool:
     when `profile_at_least(input.profile, "signed")`, the `enc` decrypt loop
     when `profile_at_least(input.profile, "recipient-sealed")`, etc.
     """
-    return _PROFILE_RANK[actual] >= _PROFILE_RANK[required]
+    return PROFILE_RANK[actual] >= PROFILE_RANK[required]
 
 
-def out_of_profile_issues(record: PoeRecord, profile: Profile) -> tuple[VerifierIssue, ...]:
+def out_of_profile_issues(record: PoeRecord, profile: Profile) -> tuple[ValidationIssue, ...]:
     """Emit one `OUT_OF_PROFILE_SKIPPED` info-severity entry per record field
     the configured profile does not read.
 
@@ -47,45 +44,40 @@ def out_of_profile_issues(record: PoeRecord, profile: Profile) -> tuple[Verifier
 
     `merkle[]` is structurally read in every profile (the `core + merkle`
     add-on is a profile-level capability, not a separate top-level profile),
-    so it never produces an OUT_OF_PROFILE_SKIPPED entry here — this verifier
+    so it never produces an OUT_OF_PROFILE_SKIPPED entry here: this verifier
     implements Merkle-fold, so the per-commitment check always runs.
     """
-    out: list[VerifierIssue] = []
+    out: list[ValidationIssue] = []
     if not profile_at_least(profile, "signed") and "sigs" in record:
         out.append(
-            VerifierIssue(
-                code="OUT_OF_PROFILE_SKIPPED",
-                path=("sigs",),
-                message=f"sigs[] requires profile >= 'signed'; active profile is '{profile}'",
-                severity="info",
+            issue_of(
+                "OUT_OF_PROFILE_SKIPPED",
+                ("sigs",),
+                f"sigs[] requires profile >= 'signed'; active profile is '{profile}'",
             )
         )
     if not profile_at_least(profile, "sealed"):
         for i, item in enumerate(record.get("items") or ()):
             if "enc" in item:
                 out.append(
-                    VerifierIssue(
-                        code="OUT_OF_PROFILE_SKIPPED",
-                        path=("items", i, "enc"),
-                        message=(
-                            f"items[{i}].enc requires profile >= 'sealed'; "
-                            f"active profile is '{profile}'"
-                        ),
-                        severity="info",
+                    issue_of(
+                        "OUT_OF_PROFILE_SKIPPED",
+                        ("items", i, "enc"),
+                        f"items[{i}].enc requires profile >= 'sealed'; "
+                        f"active profile is '{profile}'",
                     )
                 )
     return tuple(out)
 
 
 def detect_conformance_profile(record: PoeRecord) -> Literal["core", "signed", "sealed"]:
-    """Emit the minimum conformance profile a verifier MUST
-    implement to read this record end-to-end. Mirror of TS
-    ``detectConformanceProfile``. Classification is content-only:
+    """The minimum conformance profile a verifier MUST implement to read
+    this record end-to-end. Classification is content-only:
 
-    - ``'core'``    — no signatures, no sealed items.
-    - ``'signed'``  — ``record['sigs']`` non-empty, no sealed items.
-    - ``'sealed'``  — any ``record['items'][i]['enc']`` is present (with or
-      without sigs — sealed is a strict superset of signed).
+    - ``'core'``: no signatures, no sealed items.
+    - ``'signed'``: ``record['sigs']`` non-empty, no sealed items.
+    - ``'sealed'``: any ``record['items'][i]['enc']`` is present (with or
+      without sigs; sealed is a strict superset of signed).
 
     The function does NOT return ``'recipient-sealed'``: that tier is about
     VERIFIER CAPABILITY (whether the verifier decrypts with a recipient X25519

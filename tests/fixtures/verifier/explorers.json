@@ -1,0 +1,4108 @@
+{
+  "description": "One verification run each, with every explorer answer it may receive. A request that is not listed under responses is a failure of the implementation. expected.issues are the codes of the report, requests the addresses in the order they are asked. The record commits to one hash and names no URI.",
+  "vectors": [
+    {
+      "name": "koios-serves",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "depth-of-a-transaction-in-the-tip-block",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 100
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "pending",
+        "network": "cardano:mainnet",
+        "issues": [
+          "INSUFFICIENT_CONFIRMATIONS"
+        ],
+        "confirmationDepth": 1,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 1,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "default-explorer-of-mainnet",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://api.koios.rest/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://api.koios.rest/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://api.koios.rest/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://api.koios.rest/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://api.koios.rest/api/v1/tx_cbor",
+          "https://api.koios.rest/api/v1/tx_info",
+          "https://api.koios.rest/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "default-explorer-of-preprod",
+      "input": {
+        "txHash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+        "cardanoNetwork": "preprod"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://preprod.koios.rest/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018182581d60222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://preprod.koios.rest/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://preprod.koios.rest/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:preprod",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://preprod.koios.rest/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://preprod.koios.rest/api/v1/tx_cbor",
+          "https://preprod.koios.rest/api/v1/tx_info",
+          "https://preprod.koios.rest/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "trailing-slash-of-the-base-address",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1/"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "upper-case-reference",
+      "input": {
+        "txHash": "08E753FBCA684D9D85482EE182347EF56D764A496E45143AA8798CB996A30F0B",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "blockfrost-after-an-unreachable-koios",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "blockfrostProjectId": "project"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 500,
+          "text": ""
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "status": 200,
+          "json": {
+            "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "status": 200,
+          "json": {
+            "hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+            "block_time": 1700000000,
+            "slot": 1500,
+            "block_height": 100
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest",
+          "status": 200,
+          "json": {
+            "height": 119
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "blockfrost",
+            "url": "https://cardano-mainnet.blockfrost.io/api/v0",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest"
+        ]
+      }
+    },
+    {
+      "name": "blockfrost-of-preprod",
+      "input": {
+        "txHash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "blockfrostProjectId": "project",
+        "cardanoNetwork": "preprod"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 500,
+          "text": ""
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-preprod.blockfrost.io/api/v0/txs/3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9/cbor",
+          "status": 200,
+          "json": {
+            "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018182581d60222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-preprod.blockfrost.io/api/v0/txs/3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+          "status": 200,
+          "json": {
+            "hash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+            "block_time": 1700000000,
+            "slot": 1500,
+            "block_height": 100
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-preprod.blockfrost.io/api/v0/blocks/latest",
+          "status": 200,
+          "json": {
+            "height": 119
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:preprod",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "blockfrost",
+            "url": "https://cardano-preprod.blockfrost.io/api/v0",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://cardano-preprod.blockfrost.io/api/v0/txs/3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9/cbor",
+          "https://cardano-preprod.blockfrost.io/api/v0/txs/3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+          "https://cardano-preprod.blockfrost.io/api/v0/blocks/latest"
+        ]
+      }
+    },
+    {
+      "name": "blockfrost-confirmations-are-ignored",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "blockfrostProjectId": "project"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 500,
+          "text": ""
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "status": 200,
+          "json": {
+            "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "status": 200,
+          "json": {
+            "hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+            "block_time": 1700000000,
+            "slot": 1500,
+            "block_height": 100,
+            "confirmations": 9999
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest",
+          "status": 200,
+          "json": {
+            "height": 119
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "blockfrost",
+            "url": "https://cardano-mainnet.blockfrost.io/api/v0",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest"
+        ]
+      }
+    },
+    {
+      "name": "koios-does-not-know-it",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": []
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "blockfrost-does-not-know-it",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "blockfrostProjectId": "project"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 500,
+          "text": ""
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "status": 404,
+          "json": {
+            "status_code": 404
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor"
+        ]
+      }
+    },
+    {
+      "name": "koios-404-is-no-answer",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 404,
+          "text": ""
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "another-transaction",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018182581d60222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_INTEGRITY_MISMATCH"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "wrong-bytes-outrank-not-found",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018182581d60222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": []
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_INTEGRITY_MISMATCH"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "not-found-outranks-unavailable",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": []
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 503,
+          "text": ""
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "wrong-bytes-then-an-honest-provider",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018182581d60222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-two.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "no-entry-in-tx-info",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": []
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info"
+        ]
+      }
+    },
+    {
+      "name": "tx-info-is-no-array",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": {}
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info"
+        ]
+      }
+    },
+    {
+      "name": "tx-info-entry-is-null",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            null
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info"
+        ]
+      }
+    },
+    {
+      "name": "time-as-text",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": "1700000000",
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "fractional-time",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": 1700000000.5,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "negative-time",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": -1,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "time-past-the-year-9999",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": 253402300800,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "time-is-true",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": true,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "no-slot",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": 1700000000,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "slot-above-2-53",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 9007199254740992,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "integral-numbers-with-a-fraction-part",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_timestamp": 1700000000.0,
+              "absolute_slot": 1500.0,
+              "block_height": 100.0
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119.0
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "koios-confirmations-are-ignored",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100,
+              "num_confirmations": 42
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "tip-below-the-block",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 99
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "answer-is-no-json",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "text": "<html>"
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "cbor-is-no-hex",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "cbor": "zz"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "cbor-is-no-transaction",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "cbor": "00"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "tx-cbor-entry-is-null",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            null
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "blockfrost-loses-the-transaction",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "blockfrostProjectId": "project"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 500,
+          "text": ""
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "status": 200,
+          "json": {
+            "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "status": 404,
+          "json": {
+            "status_code": 404
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest",
+          "status": 200,
+          "json": {
+            "height": 119
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b"
+        ]
+      }
+    },
+    {
+      "name": "slot-before-the-validity-interval",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 999,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "slot-at-the-start-of-the-interval",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1000,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1000,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1000
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "slot-at-the-end-of-the-interval",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 2000,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "last-slot-of-the-interval",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1999,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1999,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1999
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "test-network-transaction-on-mainnet",
+      "input": {
+        "txHash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018182581d60222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "3c99a6e0c0a32ac53796db4be46603c97646f1e66e7b5644aa6dc981da1b75c9",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "mainnet-transaction-on-preprod",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "cardanoNetwork": "preprod"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:preprod",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "network-id-outranks-the-address",
+      "input": {
+        "txHash": "2bc49f459b82ac7329f5032d8343f3e45ced83844cd38c9d24bf42f5e5a9eb6c",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "2bc49f459b82ac7329f5032d8343f3e45ced83844cd38c9d24bf42f5e5a9eb6c",
+              "cbor": "84a50081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb90f00a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "2bc49f459b82ac7329f5032d8343f3e45ced83844cd38c9d24bf42f5e5a9eb6c",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "network-id-with-byron-outputs",
+      "input": {
+        "txHash": "56b1f594752d81d76f089f37fd19b8a811c4998eeb16f7cca44ff9076cb2c758",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "56b1f594752d81d76f089f37fd19b8a811c4998eeb16f7cca44ff9076cb2c758",
+              "cbor": "84a50081825820444444444444444444444444444444444444444444444444444444444444444400018182582e82d818582833333333333333333333333333333333333333333333333333333333333333333333333333333333071a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb90f01a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "56b1f594752d81d76f089f37fd19b8a811c4998eeb16f7cca44ff9076cb2c758",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "byron-outputs-prove-no-network",
+      "input": {
+        "txHash": "9a9055280ea725001c5f959ffecba25f29c1b0a6a5c50264eb82164f860cd2e7",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "cardanoNetwork": "preprod"
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "9a9055280ea725001c5f959ffecba25f29c1b0a6a5c50264eb82164f860cd2e7",
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018182582e82d818582833333333333333333333333333333333333333333333333333333333333333333333333333333333071a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "9a9055280ea725001c5f959ffecba25f29c1b0a6a5c50264eb82164f860cd2e7",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:preprod",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "first-shelley-output-decides",
+      "input": {
+        "txHash": "97453a08c59817c43db0e99f11d0896d4f7878c157b5756f2b1130100ef0dcfa",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "97453a08c59817c43db0e99f11d0896d4f7878c157b5756f2b1130100ef0dcfa",
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018282582e82d818582833333333333333333333333333333333333333333333333333333333333333333333333333333333071a001e8480a200581d6022222222222222222222222222222222222222222222222222222222011a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "97453a08c59817c43db0e99f11d0896d4f7878c157b5756f2b1130100ef0dcfa",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "a-reward-address-is-no-payment-address",
+      "input": {
+        "txHash": "0512758a4dedbad6c659d111c57b8d6b9c8b5bb839b84a827929dd59ea82df09",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "0512758a4dedbad6c659d111c57b8d6b9c8b5bb839b84a827929dd59ea82df09",
+              "cbor": "84a40081825820444444444444444444444444444444444444444444444444444444444444444400018282581de0222222222222222222222222222222222222222222222222222222220182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a000298100758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "0512758a4dedbad6c659d111c57b8d6b9c8b5bb839b84a827929dd59ea82df09",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "two-explorers-agree",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 117
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 18,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          },
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-two.example/api/v1",
+            "confirmationDepth": 18,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "two-explorers-disagree-on-the-time",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000001,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "two-explorers-disagree-on-the-slot",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1501,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "only-one-of-two-answers",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": []
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "neither-of-two-knows-it",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": []
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": []
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "TX_NOT_FOUND"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_cbor"
+        ]
+      }
+    },
+    {
+      "name": "koios-and-blockfrost-agree",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ],
+        "blockfrostProjectId": "project",
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "status": 200,
+          "json": {
+            "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "status": 200,
+          "json": {
+            "hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+            "block_time": 1700000000,
+            "slot": 1500,
+            "block_height": 100
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest",
+          "status": 200,
+          "json": {
+            "height": 119
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          },
+          {
+            "source": "explorer",
+            "provider": "blockfrost",
+            "url": "https://cardano-mainnet.blockfrost.io/api/v0",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest"
+        ]
+      }
+    },
+    {
+      "name": "third-explorer-replaces-a-silent-one",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ],
+        "blockfrostProjectId": "project",
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 500,
+          "text": ""
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "status": 200,
+          "json": {
+            "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "status": 200,
+          "json": {
+            "hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+            "block_time": 1700000000,
+            "slot": 1500,
+            "block_height": 100
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest",
+          "status": 200,
+          "json": {
+            "height": 119
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          },
+          {
+            "source": "explorer",
+            "provider": "blockfrost",
+            "url": "https://cardano-mainnet.blockfrost.io/api/v0",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "https://cardano-mainnet.blockfrost.io/api/v0/blocks/latest"
+        ]
+      }
+    },
+    {
+      "name": "one-explorer-is-enough-by-default",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000001,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "the-same-address-counts-once",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios.example/api/v1/",
+          "https://koios-two.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          },
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-two.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "a-third-explorer-settles-a-disagreement",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1",
+          "https://koios-three.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1501,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 101
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-three.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-three.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-three.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 117
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 18,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          },
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-two.example/api/v1",
+            "confirmationDepth": 2,
+            "block_time": 1700000000,
+            "block_slot": 1501
+          },
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-three.example/api/v1",
+            "confirmationDepth": 18,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip",
+          "https://koios-three.example/api/v1/tx_cbor",
+          "https://koios-three.example/api/v1/tx_info",
+          "https://koios-three.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "the-one-that-disagrees-answers-first",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios-two.example/api/v1",
+          "https://koios.example/api/v1",
+          "https://koios-three.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1501,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 101
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-three.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-three.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-three.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 117
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 18,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-two.example/api/v1",
+            "confirmationDepth": 2,
+            "block_time": 1700000000,
+            "block_slot": 1501
+          },
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          },
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-three.example/api/v1",
+            "confirmationDepth": 18,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip",
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-three.example/api/v1/tx_cbor",
+          "https://koios-three.example/api/v1/tx_info",
+          "https://koios-three.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "three-explorers-name-three-blocks",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "https://koios-two.example/api/v1",
+          "https://koios-three.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1501,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 101
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-three.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-three.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1502,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-three.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip",
+          "https://koios-three.example/api/v1/tx_cbor",
+          "https://koios-three.example/api/v1/tx_info",
+          "https://koios-three.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "koios-facts-of-another-transaction",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info"
+        ]
+      }
+    },
+    {
+      "name": "koios-facts-are-those-of-the-transaction",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1"
+        ]
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1600,
+              "block_height": 100
+            },
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip"
+        ]
+      }
+    },
+    {
+      "name": "blockfrost-facts-of-another-transaction",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [],
+        "blockfrostProjectId": "project"
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "status": 200,
+          "json": {
+            "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+          "status": 200,
+          "json": {
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "block_time": 1700000000,
+            "slot": 1500,
+            "block_height": 100
+          }
+        }
+      ],
+      "expected": {
+        "verdict": "unverifiable",
+        "network": "cardano:mainnet",
+        "issues": [
+          "PROVIDER_UNAVAILABLE"
+        ],
+        "requests": [
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b/cbor",
+          "https://cardano-mainnet.blockfrost.io/api/v0/txs/08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b"
+        ]
+      }
+    },
+    {
+      "name": "other-spellings-of-an-address-count-once",
+      "input": {
+        "txHash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+        "cardanoGatewayChain": [
+          "https://koios.example/api/v1",
+          "HTTPS://Koios.Example:443/api/v1/",
+          "https://koios.example/api/./v1",
+          "https://koios.example/v2/%2E%2e/api/v1",
+          "https://koios-two.example/api/v1"
+        ],
+        "minExplorers": 2
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_cbor",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "cbor": "84a60081825820444444444444444444444444444444444444444444444444444444444444444400018182581d61222222222222222222222222222222222222222222222222222222221a001e8480021a00029810031907d00758202bd45ac4abec7073fe613fca041eda0ac5756f04fe77fd08f60275644b21ecb9081903e8a0f5a119013581583fa2617601656974656d7381a166686173686573a168736861322d32353658201111111111111111111111111111111111111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "method": "POST",
+          "url": "https://koios-two.example/api/v1/tx_info",
+          "status": 200,
+          "json": [
+            {
+              "tx_hash": "08e753fbca684d9d85482ee182347ef56d764a496e45143aa8798cb996a30f0b",
+              "tx_timestamp": 1700000000,
+              "absolute_slot": 1500,
+              "block_height": 100
+            }
+          ]
+        },
+        {
+          "method": "GET",
+          "url": "https://koios-two.example/api/v1/tip",
+          "status": 200,
+          "json": [
+            {
+              "block_height": 119
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "verdict": "valid",
+        "network": "cardano:mainnet",
+        "issues": [],
+        "confirmationDepth": 20,
+        "block_time": 1700000000,
+        "block_slot": 1500,
+        "chainFactSources": [
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          },
+          {
+            "source": "explorer",
+            "provider": "koios",
+            "url": "https://koios-two.example/api/v1",
+            "confirmationDepth": 20,
+            "block_time": 1700000000,
+            "block_slot": 1500
+          }
+        ],
+        "requests": [
+          "https://koios.example/api/v1/tx_cbor",
+          "https://koios.example/api/v1/tx_info",
+          "https://koios.example/api/v1/tip",
+          "https://koios-two.example/api/v1/tx_cbor",
+          "https://koios-two.example/api/v1/tx_info",
+          "https://koios-two.example/api/v1/tip"
+        ]
+      }
+    }
+  ]
+}

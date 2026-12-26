@@ -3,10 +3,12 @@
 Driven by the shared conformance fixture ``seed-derive/seed-encoding-kat.json``
 (the same JSON the TypeScript and Rust SDKs consume), which pins, for each
 seed, the exact UPPERCASE display string encode must emit and the lowercase
-form parse must equally accept; hex-tolerance inputs (0x prefix, whitespace,
+form parse must equally accept; hex-tolerance inputs (0x prefix, white space,
 uppercase digits) that must parse to the same seed; and rejected inputs with
-the exact error code. Passing this proves the Python codec emits and accepts
-the same seed strings as the reference implementation, byte for byte.
+the exact error code. ``seed-derive/seed-white-space.json`` adds what counts as
+white space around and inside a seed, and what does not. Passing this proves
+the Python codec emits and accepts the same seed strings as the reference
+implementation, byte for byte.
 """
 
 from __future__ import annotations
@@ -22,11 +24,12 @@ from cardanowall.seed_encoding import (
     parse_identity_seed,
 )
 
-_FIXTURE = Path(__file__).parent / "fixtures" / "seed-derive" / "seed-encoding-kat.json"
-_CORPUS = json.loads(_FIXTURE.read_text())
+_FIXTURES = Path(__file__).parent / "fixtures" / "seed-derive"
+_CORPUS = json.loads((_FIXTURES / "seed-encoding-kat.json").read_text(encoding="utf-8"))
+_WHITE_SPACE = json.loads((_FIXTURES / "seed-white-space.json").read_text(encoding="utf-8"))
 _VECTORS = _CORPUS["vectors"]
-_PARSE_VECTORS = _CORPUS["parse_vectors"]
-_NEGATIVE_VECTORS = _CORPUS["negative_vectors"]
+_PARSE_VECTORS = _CORPUS["parse_vectors"] + _WHITE_SPACE["parse_vectors"]
+_NEGATIVE_VECTORS = _CORPUS["negative_vectors"] + _WHITE_SPACE["negative_vectors"]
 
 
 @pytest.mark.parametrize("vector", _VECTORS, ids=lambda v: v["name"])
@@ -64,3 +67,13 @@ def test_encode_rejects_wrong_seed_length(length: int) -> None:
     with pytest.raises(SeedEncodingError) as excinfo:
         encode_identity_seed(b"\x00" * length)
     assert excinfo.value.code == SeedEncodingError.INVALID_SEED_LENGTH
+
+
+def test_white_space_inside_a_long_checksummed_seed_is_refused_in_linear_time() -> None:
+    # Around the checksummed form white space is trimmed, in one pass from each
+    # end; inside it nothing is removed. A trim that retries from every
+    # position of the inner run takes minutes on this input.
+    encoded = _VECTORS[0]["encoded"]
+    pasted = encoded[:20] + "\u00a0" * 400_000 + encoded[20:]
+    with pytest.raises(SeedEncodingError):
+        parse_identity_seed(pasted)

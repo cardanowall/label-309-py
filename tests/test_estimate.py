@@ -4,7 +4,7 @@ sizer.
 Two properties are enforced against the real canonical encoder:
 
 1. **Upper bound** — for every shape the composerable record space produces,
-   ``estimate_record_bytes(shape) >= len(encode_poe_record(record))`` for a
+   ``estimate_record_bytes(shape)`` is at least the canonical encoding of a
    real record built from the same shape (including real sealed envelopes and
    real path-1 signatures).
 2. **Tightness** — the over-charge stays within the fixed safety margin plus
@@ -25,9 +25,9 @@ from cardanowall import (
     derive_mlkem768x25519_keypair_from_seed,
     derive_x25519_keypair_from_seed,
     ecies_sealed_poe_wrap,
-    encode_poe_record,
     signer_from_seed,
 )
+from cardanowall._crypto.cbor import CanonicalCborValue, encode_canonical_cbor
 from cardanowall.client import assemble_cose_sign1, prepare_sig_structure
 from cardanowall.client.publish import _envelope_to_wire
 from cardanowall.estimate import (
@@ -46,6 +46,8 @@ from cardanowall.merkle import MERKLE_ALG_ID, merkle_sha2_256_root
 from cardanowall.poe_standard import EncryptionEnvelope, Item
 
 # 48 characters — the cross-SDK parity-table URI (5-byte scheme + 43-byte id).
+# A well-formed Arweave transaction URI, which the records that go through the
+# signing path need: signing refuses an invalid record.
 URI = "ar://0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
 
 
@@ -97,14 +99,21 @@ def _sealed_item(
     return item, len(recipients)
 
 
+def _encoded_length(record: PoeRecord) -> int:
+    """The size of a record as the canonical encoder writes it. The records
+    here are sized, not published: their digests and URIs are placeholders that
+    the record encoder would refuse."""
+    return len(encode_canonical_cbor(cast("CanonicalCborValue", dict(record))))
+
+
 def _assert_upper_bound(shape: RecordShape, record: PoeRecord) -> None:
-    actual = len(encode_poe_record(record))
+    actual = _encoded_length(record)
     estimate = estimate_record_bytes(shape)
     assert estimate >= actual, f"estimate {estimate} must be >= actual {actual} for {shape!r}"
 
 
 def _assert_tight(shape: RecordShape, record: PoeRecord, slack: int) -> None:
-    actual = len(encode_poe_record(record))
+    actual = _encoded_length(record)
     estimate = estimate_record_bytes(shape)
     assert estimate >= actual, f"estimate {estimate} must be >= actual {actual} for {shape!r}"
     assert estimate - actual <= slack, (
@@ -305,7 +314,7 @@ def test_sealed_x25519_many_recipients_is_bounded() -> None:
 
 
 def test_sealed_xwing_signed_is_bounded() -> None:
-    uri = "ar://xwing-ct"
+    uri = URI
     item, recipient_count = _sealed_item(
         plaintext=b"hybrid plaintext",
         recipient_seeds=[bytes([i]) * 32 for i in range(3)],
@@ -350,7 +359,7 @@ def test_sealed_passphrase_signed_is_a_tight_upper_bound() -> None:
     (16-byte salt, registry-floor parameters): the estimate must bound the
     real encoding and stay tight — the only slack is the fixed safety margin
     plus the fixed-id maxima."""
-    uri = "ar://0123456789abcdefghijklmnopqrstuvwxyzABCDEF"
+    uri = URI
     shape = RecordShape(
         items=[
             ItemShape(
@@ -442,7 +451,7 @@ def test_estimate_is_tight_for_sealed_xwing_signed() -> None:
     """The estimator stays tight: with exact per-component CBOR widths the
     only slack is the fixed safety margin plus a few bytes of fixed-id maxima
     (AEAD/KEM identifiers), together well under 64 bytes."""
-    uri = "ar://0123456789abcdefghijklmnopqrstuvwxyzABCDEF"
+    uri = URI
     item, recipient_count = _sealed_item(
         plaintext=b"hybrid plaintext",
         recipient_seeds=[bytes([i]) * 32 for i in range(3)],
@@ -467,7 +476,7 @@ def test_realistic_many_xwing_record_under_ceiling_is_not_rejected() -> None:
     """A many-X-Wing-recipient record whose real CBOR sits just under the
     14_000-byte ceiling must NOT be rejected by the pre-quote estimate: the
     estimate of a sub-ceiling record stays under MAX_RECORD_BYTES."""
-    uri = "ar://0123456789abcdefghijklmnopqrstuvwxyzABCDEF"
+    uri = URI
     item, recipient_count = _sealed_item(
         plaintext=b"a realistic sealed payload to many recipients",
         recipient_seeds=[bytes([i]) * 32 for i in range(11)],
@@ -486,7 +495,7 @@ def test_realistic_many_xwing_record_under_ceiling_is_not_rejected() -> None:
     )
     record: PoeRecord = {"v": 1, "items": [item]}
     signed = _signed(record, b"\x5a" * 32)
-    actual = len(encode_poe_record(signed))
+    actual = _encoded_length(signed)
     # Preconditions: the real record is genuinely sub-ceiling AND close enough
     # to it for the assertion to be meaningful.
     assert actual < MAX_RECORD_BYTES
